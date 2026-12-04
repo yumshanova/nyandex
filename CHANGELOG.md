@@ -1,3 +1,9 @@
+## [1.1.2](https://github.com/yumshanova/nyandex/compare/v1.1.1...v1.1.2) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* resolve artist name race and insert Navidrome albums at front of artist pages ([ebbe69b](https://github.com/yumshanova/nyandex/commit/ebbe69bcb529e1a41df058e95796ff10c74ad7c9))
+
 ## [1.1.1](https://github.com/yumshanova/nyandex/compare/v1.1.0...v1.1.1) (2026-12-04)
 
 ### 🐛 Bug Fixes
