@@ -1,3 +1,9 @@
+## [1.1.1](https://github.com/yumshanova/nyandex/compare/v1.1.0...v1.1.1) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* point Add to Morphe links and metadata to yumshanova/nyandex ([763048a](https://github.com/yumshanova/nyandex/commit/763048a1d8540c3b3d3f8d4bbcdd03d6f4dc914d))
+
 ## [1.1.0](https://github.com/yumshanova/nyandex/compare/v1.0.2...v1.1.0) (2026-12-04)
 
 ### ✨ New Features
