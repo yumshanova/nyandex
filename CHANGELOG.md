@@ -1,3 +1,9 @@
+## [1.0.2](https://github.com/yumshanova/nyandex/compare/v1.0.1...v1.0.2) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* enable Navidrome raw lossless playback by default ([45854ba](https://github.com/yumshanova/nyandex/commit/45854ba0be36086ec5cf44b7d0ef3ea42822db34))
+
 ## [1.0.1](https://github.com/yumshanova/nyandex/compare/v1.0.0...v1.0.1) (2026-12-04)
 
 ### 🐛 Bug Fixes

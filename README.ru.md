@@ -49,7 +49,7 @@ Nyandex не связан ни с Яндексом, ни с Morphe.
 ## Патчи
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.0.1](https://github.com/yumshanova/nyandex/releases/tag/v1.0.1)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;Патчей: **31** · Приложений: **2**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Подробнее](PATCHES.md)
+> **[v1.0.2](https://github.com/yumshanova/nyandex/releases/tag/v1.0.2)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;Патчей: **31** · Приложений: **2**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Подробнее](PATCHES.md)
 
 | # | Приложение | Патчи | Версия | Пакет |
 |---|---|---|---|---|
