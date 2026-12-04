@@ -17,6 +17,7 @@ import app.nyandex.patches.yandexmusic.misc.fcensor.fcensorPatch
 import app.nyandex.patches.yandexmusic.misc.haptics.HAPTICS_HOOK
 import app.nyandex.patches.yandexmusic.misc.haptics.hapticFeedbackPatch
 import app.nyandex.patches.yandexmusic.misc.lyrics.LRCLIB_EXTENSION
+import app.nyandex.patches.yandexmusic.misc.covers.appleCoversPatch
 import app.nyandex.patches.yandexmusic.misc.lyrics.lyricsFallbackPatch
 import app.nyandex.patches.yandexmusic.misc.promo.hidePromoPatch
 import app.nyandex.patches.yandexmusic.misc.settings.BOTTOM_TABS_HOOK
@@ -198,6 +199,7 @@ class YandexMusicPatchApplyTest {
                 spoofFirebaseCertPatch,
                 isolatePassportAccountPatch,
                 lyricsFallbackPatch,
+                appleCoversPatch,
                 fcensorPatch,
                 nyandexSettingsPatch,
                 hideBottomBarTabsPatch,
@@ -261,6 +263,7 @@ class YandexMusicPatchApplyTest {
         verifyLyricsPrefetch(dexFiles)
         verifyTrackCacheRow(dexFiles)
         verifyShareLinks(dexFiles)
+        verifyAppleCovers(dexFiles)
         verifySettingsAndTabs(dexFiles, output)
         verifyHaptics(dexFiles)
         verifyHidePromo(dexFiles)
@@ -930,6 +933,24 @@ class YandexMusicPatchApplyTest {
             method.name == "<init>" && calls(method).any { it.definingClass == row.type && it.name == "nyandexLyricsCacheRow" }
         }
         assertEquals(1, constructors.size, "Expected one track cache row constructor calling the helper")
+    }
+
+    private fun verifyAppleCovers(dexFiles: List<DexFile>) {
+        val classes = dexFiles.flatMap { it.classes }
+        val extension = classes.singleOrNull {
+            it.type == "Lapp/nyandex/extension/yandexmusic/covers/AppleMusicCovers;"
+        } ?: error("AppleMusicCovers extension class is missing from patched dex")
+        assert(extension.methods.any { it.name == "resolveAlbumVideoUrl" }) {
+            "AppleMusicCovers.resolveAlbumVideoUrl is missing"
+        }
+
+        val callers = classes.flatMap { it.methods }.count { method ->
+            method.implementation?.instructions?.any { insn ->
+                val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+                ref?.name == "nyandexResolveAlbumVideoUrl"
+            } == true
+        }
+        assert(callers >= 3) { "Expected at least 3 nyandexResolveAlbumVideoUrl callers, found $callers" }
     }
 
     private fun verifyShareLinks(dexFiles: List<DexFile>) {

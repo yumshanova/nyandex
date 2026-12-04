@@ -53,8 +53,10 @@ public final class NyandexSettings {
     /** Keys read by the F_ckCensor and Navidrome extensions (Fcensor, Navidrome). */
     static final String FCENSOR_CLASS = "app.nyandex.extension.yandexmusic.fcensor.Fcensor";
     static final String NAVIDROME_CLASS = "app.nyandex.extension.yandexmusic.fcensor.Navidrome";
+    static final String APPLE_COVERS_CLASS = "app.nyandex.extension.yandexmusic.covers.AppleMusicCovers";
     static final String FCENSOR_ENABLED_KEY = "fcensor_enabled";
     static final String FCENSOR_BADGE_KEY = "fcensor_badge";
+    static final String APPLE_COVERS_KEY = "apple_music_covers";
     static final String NAVIDROME_ENABLED_KEY = "navidrome_enabled";
     static final String NAVIDROME_URL_KEY = "navidrome_url";
     static final String NAVIDROME_USER_KEY = "navidrome_user";
@@ -177,6 +179,19 @@ public final class NyandexSettings {
     /** Whether the F_ckCensor patch is applied (its extension class is in the app). */
     static boolean fcensorAvailable() {
         return classPresent(FCENSOR_CLASS);
+    }
+
+    static boolean appleCoversAvailable() {
+        return classPresent(APPLE_COVERS_CLASS);
+    }
+
+    static int clearAppleCoversCache() {
+        try {
+            Object result = Class.forName(APPLE_COVERS_CLASS).getMethod("clearCache").invoke(null);
+            return result instanceof Integer ? (Integer) result : 0;
+        } catch (Throwable ignored) {
+            return -1;
+        }
     }
 
     static boolean preference(String key, boolean fallback) {

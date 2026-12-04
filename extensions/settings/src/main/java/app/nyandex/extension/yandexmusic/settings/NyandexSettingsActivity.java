@@ -155,6 +155,10 @@ public class NyandexSettingsActivity extends Activity {
             addNavidromeSection();
             anySection = true;
         }
+        if (NyandexSettings.appleCoversAvailable()) {
+            addAppleCoversSection();
+            anySection = true;
+        }
         if (!anySection) {
             addSectionHeader(NyandexSettings.text("Nothing to set up", "Настраивать нечего"));
             addParagraph(NyandexSettings.text(
@@ -381,6 +385,26 @@ public class NyandexSettingsActivity extends Activity {
         } catch (Throwable ignored) {
         }
         for (View row : hapticRows) setRowEnabled(row, systemHaptics);
+    }
+
+    private void addAppleCoversSection() {
+        addSectionHeader(NyandexSettings.text("Apple Music covers", "Обложки Apple Music"));
+        addParagraph(NyandexSettings.text(
+                "Fetches animated album covers from Apple Music when an album has no video cover of its own.",
+                "Подгружает анимированные обложки альбомов из Apple Music, если у альбома нет собственной видеообложки."));
+        addSwitchRow(
+                NyandexSettings.text("Animated covers", "Анимированные обложки"),
+                NyandexSettings.text("Load animated HLS covers from Apple Music",
+                        "Загружать анимированные HLS-обложки из Apple Music"),
+                NyandexSettings.preference(NyandexSettings.APPLE_COVERS_KEY, true),
+                checked -> NyandexSettings.setPreference(NyandexSettings.APPLE_COVERS_KEY, checked));
+        addPillButton(NyandexSettings.text("Clear cover cache", "Очистить кэш обложек"), view -> {
+            int deleted = NyandexSettings.clearAppleCoversCache();
+            String msg = deleted >= 0
+                    ? NyandexSettings.text("Cover cache cleared", "Кэш обложек очищен")
+                    : NyandexSettings.text("Could not clear cover cache", "Не удалось очистить кэш обложек");
+            android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void addFcensorSection() {
