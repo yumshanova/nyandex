@@ -116,7 +116,7 @@ public final class Navidrome {
 
     private static boolean rawFormat() {
         SharedPreferences prefs = preferences();
-        return prefs != null && prefs.getBoolean(RAW_KEY, false);
+        return prefs == null || prefs.getBoolean(RAW_KEY, true);
     }
 
     static void rememberTrack(String trackId, String title, long durationMs, List<?> artists) {

@@ -502,10 +502,10 @@ public class NyandexSettingsActivity extends Activity {
                         }));
 
         configRows[3] = addSwitchRow(
-                NyandexSettings.text("Stream original files (raw)", "Оригинальные файлы (raw)"),
-                NyandexSettings.text("Off: transcode to MP3 320 kbps for compatibility. On: stream FLAC/original as is.",
-                        "Выкл.: транскод в MP3 320 kbps для совместимости. Вкл.: поток без транскода."),
-                NyandexSettings.preference(NyandexSettings.NAVIDROME_RAW_KEY, false),
+                NyandexSettings.text("Original lossless quality (raw)", "Оригинальное качество без сжатия (raw)"),
+                NyandexSettings.text("On: stream original FLAC/file as is. Off: transcode to MP3 320 kbps (needs ffmpeg on server).",
+                        "Вкл.: оригинальный FLAC/файл как есть. Выкл.: сжатие в MP3 320 kbps (нужен ffmpeg на сервере)."),
+                NyandexSettings.preference(NyandexSettings.NAVIDROME_RAW_KEY, true),
                 checked -> NyandexSettings.setPreference(NyandexSettings.NAVIDROME_RAW_KEY, checked));
 
         statusView[0] = addParagraph("");
