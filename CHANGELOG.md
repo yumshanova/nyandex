@@ -1,3 +1,9 @@
+## [1.0.1](https://github.com/yumshanova/nyandex/compare/v1.0.0...v1.0.1) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* drop upstream signing public key from fork releases ([9d3c6f4](https://github.com/yumshanova/nyandex/commit/9d3c6f44bd3dbf022d7f97a27e35e653cb9460ec))
+
 ## 1.0.0 (2026-12-04)
 
 ### ✨ New Features
