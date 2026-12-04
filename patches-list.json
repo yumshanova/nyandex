@@ -1,10 +1,10 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.13.1",
+  "version": "1.0.0",
   "patches": [
     {
       "name": "F_ckCensor",
-      "description": "Подставляет звук и названия цензурированных/удалённых треков из списка F_ckCensor.",
+      "description": "Подставляет звук и названия цензурированных/удалённых треков из списка F_ckCensor и вашего сервера Navidrome.",
       "default": true,
       "category": "Главные",
       "compatiblePackages": [
