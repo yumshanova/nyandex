@@ -16,6 +16,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -30,14 +31,20 @@ import java.util.regex.Pattern;
  * Pure Java part of the Navidrome integration: no Android classes, so it is unit tested on the JVM.
  *
  * <p>Handles Subsonic/OpenSubsonic URL building and token auth ({@code ping}, {@code search3},
- * {@code stream}), parsing Navidrome song catalogs, indexing songs by normalized title and optional
- * Yandex track ID tags, and matching Yandex Music tracks strictly without touching unrelated tracks.
+ * {@code stream}, {@code getCoverArt}), parsing Navidrome song catalogs, grouping songs into
+ * albums and artist catalogs with stable synthetic numeric IDs, and matching Yandex Music tracks.
  */
 public final class NavidromeCore {
     public static final String API_VERSION = "1.16.1";
     public static final String CLIENT_NAME = "nyandex";
     public static final int DEFAULT_BITRATE = 320;
     public static final int MAX_DURATION_DIFF_SECONDS = 15;
+
+    /** Non-colliding synthetic ID ranges (> F_ckCensor's 3_000_000_000_000_000L). */
+    public static final long SYNTHETIC_ALBUM_ID_BASE = 4_000_000_000_000_000L;
+    public static final long SYNTHETIC_TRACK_ID_BASE = 5_000_000_000_000_000L;
+    public static final long SYNTHETIC_ARTIST_ID_BASE = 6_000_000_000_000_000L;
+    private static final long HASH_MASK_48 = (1L << 48) - 1L;
 
     private static final String SALT_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
     private static final int SALT_LENGTH = 12;
@@ -78,41 +85,116 @@ public final class NavidromeCore {
         public final String suffix;
         public final int bitRate;
         public final String yandexTrackId;
+        public final String album;
+        public final String albumId;
+        public final int trackNumber;
+        public final int discNumber;
+        public final int year;
+        public final String coverArt;
 
+        public final String syntheticId;
         final String normalizedTitle;
         final String normalizedCleanTitle;
         final List<String> normalizedArtists;
+        final String searchKey;
 
         public Song(String id, String title, String artist, List<String> artists,
                     int durationSec, String suffix, int bitRate, String yandexTrackId) {
+            this(id, title, artist, artists, durationSec, suffix, bitRate, yandexTrackId,
+                    "", "", 0, 1, 0, "");
+        }
+
+        public Song(String id, String title, String artist, List<String> artists,
+                    int durationSec, String suffix, int bitRate, String yandexTrackId,
+                    String album, String albumId, int trackNumber, int discNumber,
+                    int year, String coverArt) {
             this.id = id;
             this.title = title == null ? "" : title;
             this.artist = artist == null ? "" : artist;
-            this.artists = artists == null ? Collections.emptyList() : Collections.unmodifiableList(new ArrayList<>(artists));
+            this.artists = artists == null ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(artists));
             this.durationSec = Math.max(0, durationSec);
             this.suffix = suffix == null ? "" : suffix.trim().toLowerCase(Locale.ROOT);
             this.bitRate = Math.max(0, bitRate);
             this.yandexTrackId = yandexTrackId;
+            this.album = album == null ? "" : album;
+            this.albumId = albumId == null ? "" : albumId;
+            this.trackNumber = Math.max(0, trackNumber);
+            this.discNumber = Math.max(1, discNumber);
+            this.year = Math.max(0, year);
+            this.coverArt = coverArt == null ? "" : coverArt;
 
+            this.syntheticId = syntheticTrackId(id);
             this.normalizedTitle = normalize(this.title);
             this.normalizedCleanTitle = normalize(cleanTitle(this.title));
             this.normalizedArtists = normalizeArtistList(this.artist, this.artists);
+            this.searchKey = normalize(this.title + " " + this.artist + " " + join(this.artists, " "));
+        }
+    }
+
+    public static final class Album {
+        public final String syntheticId;
+        public final String key;
+        public final String title;
+        public final String artist;
+        public final List<String> artists;
+        public final int year;
+        public final String coverArt;
+        public final List<Song> songs;
+        public final String normalizedCleanTitle;
+        final List<String> normalizedArtists;
+        final String searchKey;
+
+        Album(String syntheticId, String key, String title, String artist, List<String> artists,
+              int year, String coverArt, List<Song> songs) {
+            this.syntheticId = syntheticId;
+            this.key = key;
+            this.title = title;
+            this.artist = artist;
+            this.artists = Collections.unmodifiableList(artists);
+            this.year = year;
+            this.coverArt = coverArt;
+            this.songs = Collections.unmodifiableList(songs);
+            this.normalizedCleanTitle = normalize(cleanTitle(title));
+            this.normalizedArtists = normalizeArtistList(artist, artists);
+            this.searchKey = normalize(title + " " + artist + " " + join(artists, " "));
         }
     }
 
     public static final class LibraryIndex {
         public final List<Song> songs;
+        public final List<Album> albums;
         final Map<String, Song> byYandexId;
+        final Map<String, Song> bySyntheticId;
         final Map<String, List<Song>> byTitleKey;
+        final Map<String, Album> bySyntheticAlbumId;
+        final Map<String, List<Song>> songsByArtist;
+        final Map<String, List<Album>> albumsByArtist;
 
-        LibraryIndex(List<Song> songs, Map<String, Song> byYandexId, Map<String, List<Song>> byTitleKey) {
+        LibraryIndex(List<Song> songs,
+                     List<Album> albums,
+                     Map<String, Song> byYandexId,
+                     Map<String, Song> bySyntheticId,
+                     Map<String, List<Song>> byTitleKey,
+                     Map<String, Album> bySyntheticAlbumId,
+                     Map<String, List<Song>> songsByArtist,
+                     Map<String, List<Album>> albumsByArtist) {
             this.songs = Collections.unmodifiableList(songs);
+            this.albums = Collections.unmodifiableList(albums);
             this.byYandexId = Collections.unmodifiableMap(byYandexId);
+            this.bySyntheticId = Collections.unmodifiableMap(bySyntheticId);
             this.byTitleKey = Collections.unmodifiableMap(byTitleKey);
+            this.bySyntheticAlbumId = Collections.unmodifiableMap(bySyntheticAlbumId);
+            this.songsByArtist = Collections.unmodifiableMap(songsByArtist);
+            this.albumsByArtist = Collections.unmodifiableMap(albumsByArtist);
         }
 
         public static LibraryIndex empty() {
-            return new LibraryIndex(Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap());
+            return new LibraryIndex(
+                    Collections.emptyList(), Collections.emptyList(),
+                    Collections.emptyMap(), Collections.emptyMap(),
+                    Collections.emptyMap(), Collections.emptyMap(),
+                    Collections.emptyMap(), Collections.emptyMap());
         }
 
         public boolean isEmpty() {
@@ -148,7 +230,57 @@ public final class NavidromeCore {
         }
     }
 
-    // region URLs & Subsonic Auth
+    // region Synthetic IDs & URLs
+
+    public static String syntheticTrackId(String songId) {
+        return String.valueOf(SYNTHETIC_TRACK_ID_BASE + stableHash48(songId));
+    }
+
+    public static String syntheticAlbumId(String albumKey) {
+        return String.valueOf(SYNTHETIC_ALBUM_ID_BASE + stableHash48(albumKey));
+    }
+
+    public static String syntheticArtistId(String artistName) {
+        return String.valueOf(SYNTHETIC_ARTIST_ID_BASE + stableHash48(normalize(artistName)));
+    }
+
+    public static boolean isSyntheticAlbumId(String albumId) {
+        if (isBlank(albumId)) {
+            return false;
+        }
+        try {
+            long id = Long.parseLong(albumId.trim());
+            return id >= SYNTHETIC_ALBUM_ID_BASE && id < SYNTHETIC_TRACK_ID_BASE;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isSyntheticTrackId(String trackId) {
+        if (isBlank(trackId)) {
+            return false;
+        }
+        try {
+            long id = Long.parseLong(trackId.trim());
+            return id >= SYNTHETIC_TRACK_ID_BASE && id < SYNTHETIC_ARTIST_ID_BASE;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static long stableHash48(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
+            long value = 0;
+            for (int i = 0; i < 6; i++) {
+                value = (value << 8) | (digest[i] & 0xFFL);
+            }
+            return (value & HASH_MASK_48) + 1L;
+        } catch (Exception e) {
+            return (Math.abs((long) (input == null ? 0 : input.hashCode())) & HASH_MASK_48) + 1L;
+        }
+    }
 
     public static String normalizeServerUrl(String raw) {
         if (raw == null) {
@@ -253,6 +385,19 @@ public final class NavidromeCore {
                 .append('&');
         appendAuth(url, user.trim(), salt, token, true);
         return url.toString();
+    }
+
+    public static String buildCoverArtUri(String serverUrl, String user, String salt, String token, String coverArtId) {
+        String base = normalizeServerUrl(serverUrl);
+        if (base == null || isBlank(user) || isBlank(salt) || isBlank(token) || isBlank(coverArtId)) {
+            return null;
+        }
+        StringBuilder url = new StringBuilder(base)
+                .append("/rest/getCoverArt.view?id=").append(encode(coverArtId))
+                .append("&size=600&");
+        appendAuth(url, user.trim(), salt, token, false);
+        String full = url.toString();
+        return full.startsWith("https://") ? full.substring("https://".length()) : full;
     }
 
     public static StreamSpec buildStreamSpec(String serverUrl, String user, String salt, String token,
@@ -360,7 +505,14 @@ public final class NavidromeCore {
                 String comment = asString(map.get("comment"));
                 String path = asString(map.get("path"));
                 String yandexId = extractYandexTrackId(comment, path);
-                result.add(new Song(id, title, artist, artistNames, duration, suffix, bitRate, yandexId));
+                String album = asString(map.get("album"));
+                String albumId = asString(map.get("albumId"));
+                int trackNumber = asInt(map.get("track"), 0);
+                int discNumber = asInt(map.get("discNumber"), 1);
+                int year = asInt(map.get("year"), 0);
+                String coverArt = asString(map.get("coverArt"));
+                result.add(new Song(id, title, artist, artistNames, duration, suffix, bitRate, yandexId,
+                        album, albumId, trackNumber, discNumber, year, coverArt));
             }
             return result;
         } catch (Exception e) {
@@ -391,41 +543,201 @@ public final class NavidromeCore {
         }
         Map<String, Song> byId = new LinkedHashMap<>(songs.size());
         Map<String, Song> byYandexId = new HashMap<>();
+        Map<String, Song> bySyntheticId = new HashMap<>();
         Map<String, List<Song>> byTitleKey = new HashMap<>();
+        Map<String, List<Song>> songsByArtist = new HashMap<>();
+        Map<String, List<Song>> albumGroups = new LinkedHashMap<>();
 
         for (Song song : songs) {
-            if (song == null || isBlank(song.id) || isBlank(song.title)) {
-                continue;
-            }
-            if (byId.containsKey(song.id)) {
+            if (song == null || isBlank(song.id) || isBlank(song.title) || byId.containsKey(song.id)) {
                 continue;
             }
             byId.put(song.id, song);
+            bySyntheticId.put(song.syntheticId, song);
             if (!isBlank(song.yandexTrackId) && !byYandexId.containsKey(song.yandexTrackId)) {
                 byYandexId.put(song.yandexTrackId, song);
             }
             if (!song.normalizedCleanTitle.isEmpty()) {
-                addTitleBucket(byTitleKey, song.normalizedCleanTitle, song);
+                addBucket(byTitleKey, song.normalizedCleanTitle, song);
             }
             if (!song.normalizedTitle.isEmpty() && !song.normalizedTitle.equals(song.normalizedCleanTitle)) {
-                addTitleBucket(byTitleKey, song.normalizedTitle, song);
+                addBucket(byTitleKey, song.normalizedTitle, song);
+            }
+            for (String normArtist : song.normalizedArtists) {
+                addBucket(songsByArtist, normArtist, song);
+            }
+            if (!isBlank(song.album)) {
+                String albumKey = !isBlank(song.albumId)
+                        ? "id:" + song.albumId
+                        : "name:" + normalize(song.artist) + "|" + normalize(song.album);
+                addBucket(albumGroups, albumKey, song);
             }
         }
-        return new LibraryIndex(new ArrayList<>(byId.values()), byYandexId, byTitleKey);
+
+        List<Album> albums = new ArrayList<>(albumGroups.size());
+        Map<String, Album> bySyntheticAlbumId = new HashMap<>();
+        Map<String, List<Album>> albumsByArtist = new HashMap<>();
+        Comparator<Song> trackOrder = (a, b) -> {
+            int cmp = Integer.compare(a.discNumber, b.discNumber);
+            if (cmp != 0) return cmp;
+            cmp = Integer.compare(a.trackNumber > 0 ? a.trackNumber : Integer.MAX_VALUE,
+                    b.trackNumber > 0 ? b.trackNumber : Integer.MAX_VALUE);
+            return cmp != 0 ? cmp : a.title.compareToIgnoreCase(b.title);
+        };
+
+        for (Map.Entry<String, List<Song>> entry : albumGroups.entrySet()) {
+            List<Song> group = entry.getValue();
+            Collections.sort(group, trackOrder);
+            Song first = group.get(0);
+            String synId = syntheticAlbumId(entry.getKey());
+            int year = 0;
+            String cover = "";
+            List<String> albumArtists = commonAlbumArtists(group);
+            String displayArtist = !albumArtists.isEmpty() ? join(albumArtists, ", ") : first.artist;
+            for (Song song : group) {
+                if (year == 0 && song.year > 0) year = song.year;
+                if (cover.isEmpty() && !song.coverArt.isEmpty()) cover = song.coverArt;
+            }
+            Album album = new Album(synId, entry.getKey(), first.album, displayArtist,
+                    albumArtists, year, cover, group);
+            albums.add(album);
+            bySyntheticAlbumId.put(synId, album);
+            for (String normArtist : album.normalizedArtists) {
+                addBucket(albumsByArtist, normArtist, album);
+            }
+        }
+
+        Comparator<Album> byYearDesc = (a, b) -> {
+            int cmp = Integer.compare(b.year, a.year);
+            return cmp != 0 ? cmp : a.title.compareToIgnoreCase(b.title);
+        };
+        for (List<Album> list : albumsByArtist.values()) {
+            Collections.sort(list, byYearDesc);
+        }
+
+        return new LibraryIndex(
+                new ArrayList<>(byId.values()),
+                albums,
+                byYandexId,
+                bySyntheticId,
+                byTitleKey,
+                bySyntheticAlbumId,
+                songsByArtist,
+                albumsByArtist);
     }
 
-    private static void addTitleBucket(Map<String, List<Song>> map, String key, Song song) {
-        List<Song> bucket = map.get(key);
+    private static List<String> commonAlbumArtists(List<Song> songs) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<String, List<String>> sample = new LinkedHashMap<>();
+        for (Song song : songs) {
+            List<String> list = !song.artists.isEmpty()
+                    ? song.artists
+                    : (isBlank(song.artist) ? Collections.emptyList() : Collections.singletonList(song.artist));
+            if (list.isEmpty()) continue;
+            String key = normalize(join(list, " "));
+            counts.put(key, counts.containsKey(key) ? counts.get(key) + 1 : 1);
+            if (!sample.containsKey(key)) sample.put(key, list);
+        }
+        String bestKey = null;
+        int bestCount = -1;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            if (entry.getValue() > bestCount) {
+                bestCount = entry.getValue();
+                bestKey = entry.getKey();
+            }
+        }
+        return bestKey != null ? sample.get(bestKey) : Collections.emptyList();
+    }
+
+    private static <T> void addBucket(Map<String, List<T>> map, String key, T item) {
+        List<T> bucket = map.get(key);
         if (bucket == null) {
             bucket = new ArrayList<>(2);
             map.put(key, bucket);
         }
-        bucket.add(song);
+        if (!bucket.contains(item)) {
+            bucket.add(item);
+        }
     }
 
     // endregion
 
-    // region Matching
+    // region Lookup, Artist Releases, Search & Matching
+
+    public static Song songBySyntheticId(LibraryIndex index, String syntheticId) {
+        return index == null || isBlank(syntheticId) ? null : index.bySyntheticId.get(syntheticId);
+    }
+
+    public static Album albumBySyntheticId(LibraryIndex index, String syntheticId) {
+        return index == null || isBlank(syntheticId) ? null : index.bySyntheticAlbumId.get(syntheticId);
+    }
+
+    public static List<Album> albumsForArtist(LibraryIndex index, String artistName) {
+        if (index == null || index.isEmpty() || isBlank(artistName)) {
+            return Collections.emptyList();
+        }
+        List<Album> list = index.albumsByArtist.get(normalize(artistName));
+        return list == null ? Collections.emptyList() : list;
+    }
+
+    public static List<Song> songsForArtist(LibraryIndex index, String artistName) {
+        if (index == null || index.isEmpty() || isBlank(artistName)) {
+            return Collections.emptyList();
+        }
+        List<Song> list = index.songsByArtist.get(normalize(artistName));
+        return list == null ? Collections.emptyList() : list;
+    }
+
+    public static List<Song> searchSongs(LibraryIndex index, String query, int limit) {
+        if (index == null || index.isEmpty() || isBlank(query)) {
+            return Collections.emptyList();
+        }
+        String text = normalize(query);
+        if (text.isEmpty()) return Collections.emptyList();
+        String[] words = text.split(" ");
+        List<Song> matches = new ArrayList<>();
+        for (Song song : index.songs) {
+            if (containsAllWords(song.searchKey, words)) {
+                matches.add(song);
+            }
+        }
+        Collections.sort(matches, (a, b) -> Integer.compare(
+                searchScore(a.normalizedTitle, text),
+                searchScore(b.normalizedTitle, text)));
+        return matches.size() > limit ? matches.subList(0, limit) : matches;
+    }
+
+    public static List<Album> searchAlbums(LibraryIndex index, String query, int limit) {
+        if (index == null || index.isEmpty() || isBlank(query)) {
+            return Collections.emptyList();
+        }
+        String text = normalize(query);
+        if (text.isEmpty()) return Collections.emptyList();
+        String[] words = text.split(" ");
+        List<Album> matches = new ArrayList<>();
+        for (Album album : index.albums) {
+            if (containsAllWords(album.searchKey, words)) {
+                matches.add(album);
+            }
+        }
+        Collections.sort(matches, (a, b) -> Integer.compare(
+                searchScore(a.normalizedCleanTitle, text),
+                searchScore(b.normalizedCleanTitle, text)));
+        return matches.size() > limit ? matches.subList(0, limit) : matches;
+    }
+
+    private static boolean containsAllWords(String haystack, String[] words) {
+        for (String word : words) {
+            if (!haystack.contains(word)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int searchScore(String normalizedTitle, String query) {
+        return normalizedTitle.equals(query) ? 0 : normalizedTitle.startsWith(query) ? 1 : 2;
+    }
 
     /**
      * Find the matching song in Navidrome for a Yandex Music track, or {@code null} when none
@@ -437,6 +749,10 @@ public final class NavidromeCore {
             return null;
         }
         if (!isBlank(trackId)) {
+            Song exactBySynthetic = index.bySyntheticId.get(trackId);
+            if (exactBySynthetic != null) {
+                return exactBySynthetic;
+            }
             Song exactById = index.byYandexId.get(trackId);
             if (exactById != null) {
                 return exactById;
@@ -492,7 +808,6 @@ public final class NavidromeCore {
                     score += 10;
                 }
             }
-            // Prefer lossless or higher-bitrate copies when everything else ties.
             if ("flac".equals(candidate.suffix) || "alac".equals(candidate.suffix)) {
                 score += 2;
             } else if (candidate.bitRate >= 320) {
@@ -581,6 +896,19 @@ public final class NavidromeCore {
                 target.add(norm);
             }
         }
+    }
+
+    private static String join(List<String> values, String separator) {
+        if (values == null || values.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String v : values) {
+            if (isBlank(v)) continue;
+            if (sb.length() > 0) sb.append(separator);
+            sb.append(v.trim());
+        }
+        return sb.toString();
     }
 
     public static long secondsFromMillis(long durationMs) {

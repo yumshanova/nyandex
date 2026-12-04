@@ -349,6 +349,8 @@ public final class Fcensor {
                 long dtoDuration = json.optLong("durationMs", 0L);
                 List<String> dtoArtists = extractArtistNames(json.optJSONArray("artists"));
                 Navidrome.rememberDto(trackId, dtoTitle, dtoArtists, dtoDuration);
+            } else {
+                harvestArtistIds(json.optJSONArray("artists"));
             }
             boolean replaced = fcensorReplaced || Navidrome.hasMatch(trackId);
             if (!replaced) {
@@ -393,13 +395,27 @@ public final class Fcensor {
         for (int i = 0; i < artists.length(); i++) {
             JSONObject artist = artists.optJSONObject(i);
             if (artist != null) {
+                String id = artist.optString("id", "").trim();
                 String name = artist.optString("name", "").trim();
+                if (!id.isEmpty() && !name.isEmpty()) {
+                    Navidrome.rememberArtistName(id, name);
+                }
                 if (!name.isEmpty()) {
                     names.add(name);
                 }
             }
         }
         return names;
+    }
+
+    private static void harvestArtistIds(JSONArray artists) {
+        if (artists == null) return;
+        for (int i = 0; i < artists.length(); i++) {
+            JSONObject artist = artists.optJSONObject(i);
+            if (artist != null) {
+                Navidrome.rememberArtistName(artist.optString("id", ""), artist.optString("name", ""));
+            }
+        }
     }
 
     /**
@@ -431,7 +447,7 @@ public final class Fcensor {
     }
 
     static JSONObject albumJson(String albumId) throws Exception {
-        String listAlbum = albums.get(albumId);
+        String listAlbum = enabled() ? albums.get(albumId) : null;
         if (listAlbum != null) {
             JSONObject source = new JSONObject(listAlbum);
             JSONArray ids = source.optJSONArray("trackIds");
@@ -454,6 +470,14 @@ public final class Fcensor {
             return album;
         }
 
+        JSONObject navidromeAlbum = Navidrome.albumJson(albumId);
+        if (navidromeAlbum != null) {
+            return navidromeAlbum;
+        }
+
+        if (!enabled()) {
+            return null;
+        }
         long id;
         try {
             id = Long.parseLong(albumId);
@@ -492,6 +516,10 @@ public final class Fcensor {
     /** A track of a list album in the API's track shape, built from the list's metadata. */
     static JSONObject listTrack(String trackId, JSONObject album, JSONObject position)
             throws Exception {
+        JSONObject navidromeTrack = Navidrome.listTrackJson(trackId, album, position);
+        if (navidromeTrack != null) {
+            return navidromeTrack;
+        }
         String extra = metadata.get(trackId);
         JSONObject track = extra != null ? new JSONObject(extra) : new JSONObject();
         track.put("id", trackId);

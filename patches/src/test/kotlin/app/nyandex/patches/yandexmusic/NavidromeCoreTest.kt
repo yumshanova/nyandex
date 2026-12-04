@@ -150,6 +150,45 @@ class NavidromeCoreTest {
         assertNull(call("match", index, "999", "Unknown Yandex Track", listOf("Кино"), 200_000L))
     }
 
+    @Test
+    fun `missing albums are grouped by artist, ordered by track and searchable`() {
+        val searchJson = """
+            {"subsonic-response":{"status":"ok","searchResult3":{"song":[
+              {"id":"k-2","title":"Freak on a Leash","artist":"Korn","album":"Follow the Leader","albumId":"alb-ftl","track":2,"discNumber":1,"year":1998,"duration":255,"coverArt":"al-ftl","suffix":"flac","bitRate":1020},
+              {"id":"k-1","title":"It's On!","artist":"Korn","album":"Follow the Leader","albumId":"alb-ftl","track":1,"discNumber":1,"year":1998,"duration":268,"coverArt":"al-ftl","suffix":"flac","bitRate":1020},
+              {"id":"k-3","title":"Falling Away from Me","artist":"Korn","album":"Issues","albumId":"alb-iss","track":2,"discNumber":1,"year":1999,"duration":270,"coverArt":"al-iss","suffix":"flac","bitRate":980}
+            ]}}}
+        """.trimIndent()
+        @Suppress("UNCHECKED_CAST")
+        val songs = call("parseSearch3Songs", searchJson) as List<Any>
+        val index = call("buildIndex", songs)!!
+
+        @Suppress("UNCHECKED_CAST")
+        val kornAlbums = call("albumsForArtist", index, "Korn") as List<Any>
+        assertEquals(2, kornAlbums.size)
+        // Sorted newest year first: Issues (1999), then Follow the Leader (1998).
+        assertEquals("Issues", kornAlbums[0].javaClass.getField("title").get(kornAlbums[0]))
+        assertEquals("Follow the Leader", kornAlbums[1].javaClass.getField("title").get(kornAlbums[1]))
+
+        @Suppress("UNCHECKED_CAST")
+        val ftlSongs = kornAlbums[1].javaClass.getField("songs").get(kornAlbums[1]) as List<Any>
+        assertEquals(listOf("It's On!", "Freak on a Leash"), ftlSongs.map { songClass.getField("title").get(it) })
+
+        val ftlSynId = kornAlbums[1].javaClass.getField("syntheticId").get(kornAlbums[1]) as String
+        assertTrue(call("isSyntheticAlbumId", ftlSynId) as Boolean)
+
+        val freakSynId = songClass.getField("syntheticId").get(ftlSongs[1]) as String
+        assertTrue(call("isSyntheticTrackId", freakSynId) as Boolean)
+        val matchedBySyn = call("match", index, freakSynId, null, emptyList<String>(), 0L)
+        assertNotNull(matchedBySyn)
+        assertEquals("k-2", songClass.getField("id").get(matchedBySyn))
+
+        @Suppress("UNCHECKED_CAST")
+        val foundAlbums = call("searchAlbums", index, "follow leader", 5) as List<Any>
+        assertEquals(1, foundAlbums.size)
+        assertEquals("Follow the Leader", foundAlbums[0].javaClass.getField("title").get(foundAlbums[0]))
+    }
+
     private fun compileCoreLoader(): URLClassLoader {
         val root = generateSequence(File("").absoluteFile) { it.parentFile }
             .first { File(it, "extensions/fcensor").isDirectory }

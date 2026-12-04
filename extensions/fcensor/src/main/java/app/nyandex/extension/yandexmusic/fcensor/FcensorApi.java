@@ -68,6 +68,8 @@ public final class FcensorApi {
     private static final int SEARCH_ALBUMS = 5;
     private static final String ARTIST_PREFIX = "artists/{artistId}/";
     private static final String TRACKS_URL = "https://api.music.yandex.net/tracks?track-ids=";
+    private static final String ARTIST_BRIEF_URL = "https://api.music.yandex.net/artists/";
+    private static final Set<String> FETCHED_ARTISTS = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     private static final String[] HTTP_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"};
 
@@ -88,7 +90,7 @@ public final class FcensorApi {
      * track id in the arguments, including those inside request bodies.
      */
     public static void request(Object call) {
-        if (call == null || !Fcensor.enabled()) {
+        if (call == null || (!Fcensor.enabled() && !Navidrome.isEnabled())) {
             return;
         }
         try {
@@ -160,7 +162,7 @@ public final class FcensorApi {
 
     /** The patched Retrofit call passes itself and the parsed {@code retrofit2.Response}. */
     public static void response(Object call, Object response) {
-        if (call == null || response == null || !Fcensor.enabled()) {
+        if (call == null || response == null || (!Fcensor.enabled() && !Navidrome.isEnabled())) {
             return;
         }
         try {
@@ -224,11 +226,10 @@ public final class FcensorApi {
             if (result == null) {
                 return;
             }
-            String releases = Fcensor.artists.get(artistId);
-            if (releases == null) {
+            JSONObject inserts = combinedArtistInserts(artistId);
+            if (inserts == null) {
                 return;
             }
-            JSONObject inserts = new JSONObject(releases);
             if (template.startsWith(ARTIST_TRACKS)) {
                 addTracks(result, inserts.optJSONArray("tracks"));
             } else if (template.contains("albums")) {
@@ -286,13 +287,24 @@ public final class FcensorApi {
         List<Object> list = mutableList(page, listField);
 
         Set<String> present = new HashSet<>();
-        for (Object item : list) present.add(item != null ? Fcensor.dtoId(item) : null);
+        Set<String> presentTitles = new HashSet<>();
+        for (Object item : list) {
+            present.add(item != null ? Fcensor.dtoId(item) : null);
+            String title = dtoTitle(item);
+            if (title != null && !title.isEmpty()) {
+                presentTitles.add(NavidromeCore.normalize(NavidromeCore.cleanTitle(title)));
+            }
+        }
         List<JSONObject> missing = new ArrayList<>();
         List<String> fetch = new ArrayList<>();
         for (int i = 0; i < inserts.length(); i++) {
             JSONObject insert = inserts.getJSONObject(i);
             String id = insert.getString("id");
             if (present.contains(id)) continue;
+            if (NavidromeCore.isSyntheticTrackId(id)) {
+                String normTitle = insert.optString("normTitle", "");
+                if (!normTitle.isEmpty() && presentTitles.contains(normTitle)) continue;
+            }
             missing.add(insert);
             if (!isListOnly(id) && !FETCHED.containsKey(id)) fetch.add(id);
         }
@@ -302,7 +314,13 @@ public final class FcensorApi {
         int added = 0;
         for (JSONObject insert : missing) {
             String id = insert.getString("id");
-            String json = isListOnly(id) ? Fcensor.listTrack(id, null, null).toString() : FETCHED.get(id);
+            String json;
+            if (isListOnly(id)) {
+                JSONObject trackObj = Fcensor.listTrack(id, null, null);
+                json = trackObj != null ? trackObj.toString() : null;
+            } else {
+                json = FETCHED.get(id);
+            }
             if (json == null) continue;
             Object dto = Fcensor.gsonFromJson(json, itemType);
             if (dto == null) continue;
@@ -323,13 +341,24 @@ public final class FcensorApi {
         Type itemType = itemType(listField);
         List<Object> list = mutableList(page, listField);
         Set<String> present = new HashSet<>();
-        for (Object item : list) present.add(item != null ? Fcensor.dtoId(item) : null);
+        Set<String> presentTitles = new HashSet<>();
+        for (Object item : list) {
+            present.add(item != null ? Fcensor.dtoId(item) : null);
+            String title = dtoTitle(item);
+            if (title != null && !title.isEmpty()) {
+                presentTitles.add(NavidromeCore.normalize(NavidromeCore.cleanTitle(title)));
+            }
+        }
 
         int added = 0;
         for (int i = 0; i < inserts.length(); i++) {
             JSONObject insert = inserts.getJSONObject(i);
             String id = insert.getString("id");
             if (present.contains(id)) continue;
+            if (NavidromeCore.isSyntheticAlbumId(id)) {
+                String normTitle = insert.optString("normTitle", "");
+                if (!normTitle.isEmpty() && presentTitles.contains(normTitle)) continue;
+            }
             JSONObject album = Fcensor.albumJson(id);
             if (album == null) continue;
             album.remove("volumes");
@@ -360,58 +389,120 @@ public final class FcensorApi {
                 break;
             }
         }
-        String text = normalize(query);
-        if (text.isEmpty()) return;
-        String[] words = text.split(" ");
-        List<SearchEntry> index = searchIndex();
-        List<SearchEntry> tracks = new ArrayList<>();
-        List<SearchEntry> albums = new ArrayList<>();
-        for (SearchEntry entry : index) {
-            boolean all = true;
-            for (String word : words) all &= entry.key.contains(word);
-            if (all) (entry.album ? albums : tracks).add(entry);
-        }
-        if (tracks.isEmpty() && albums.isEmpty()) return;
-        Comparator<SearchEntry> byScore = (a, b) -> Integer.compare(a.score(text), b.score(text));
-        Collections.sort(tracks, byScore);
-        Collections.sort(albums, byScore);
 
         Type itemType = itemType(listField);
         List<Object> list = mutableList(page, listField);
         Set<String> present = new HashSet<>();
+        Set<String> presentTrackKeys = new HashSet<>();
+        Set<String> presentAlbumKeys = new HashSet<>();
         for (Object item : list) {
-            Object track = item != null ? jsonField(item, "track") : null;
-            if (track != null) present.add(Fcensor.dtoId(track));
-            Object album = item != null ? jsonField(item, "album") : null;
-            if (album != null) present.add("album:" + Fcensor.dtoId(album));
+            if (item == null) continue;
+            Object artist = jsonField(item, "artist");
+            if (artist != null) {
+                String aid = Fcensor.dtoId(artist);
+                String aname = dtoFieldString(artist, "name");
+                if (aid != null && aname != null) Navidrome.rememberArtistName(aid, aname);
+            }
+            Object track = jsonField(item, "track");
+            if (track != null) {
+                present.add(Fcensor.dtoId(track));
+                String t = dtoTitle(track);
+                if (t != null) presentTrackKeys.add(NavidromeCore.normalize(NavidromeCore.cleanTitle(t)));
+            }
+            Object album = jsonField(item, "album");
+            if (album != null) {
+                present.add("album:" + Fcensor.dtoId(album));
+                String t = dtoTitle(album);
+                if (t != null) presentAlbumKeys.add(NavidromeCore.normalize(NavidromeCore.cleanTitle(t)));
+            }
         }
 
-        List<String> fetch = new ArrayList<>();
-        for (int i = 0; i < tracks.size() && i < SEARCH_TRACKS; i++) {
-            String id = tracks.get(i).id;
-            if (!isListOnly(id) && !FETCHED.containsKey(id)) fetch.add(id);
-        }
-        fetchTracks(fetch);
-
+        String text = normalize(query);
+        if (text.isEmpty()) return;
         List<Object> add = new ArrayList<>();
-        for (int i = 0; i < tracks.size() && i < SEARCH_TRACKS; i++) {
-            String id = tracks.get(i).id;
-            if (present.contains(id)) continue;
-            String json = FETCHED.containsKey(id) ? FETCHED.get(id) : Fcensor.listTrack(id, null, null).toString();
-            JSONObject item = new JSONObject().put("type", "track").put("track", new JSONObject(json));
-            Object dto = Fcensor.gsonFromJson(item.toString(), itemType);
-            if (dto != null) add.add(dto);
+
+        if (Fcensor.enabled()) {
+            String[] words = text.split(" ");
+            List<SearchEntry> index = searchIndex();
+            List<SearchEntry> tracks = new ArrayList<>();
+            List<SearchEntry> albums = new ArrayList<>();
+            for (SearchEntry entry : index) {
+                boolean all = true;
+                for (String word : words) all &= entry.key.contains(word);
+                if (all) (entry.album ? albums : tracks).add(entry);
+            }
+            if (!tracks.isEmpty() || !albums.isEmpty()) {
+                Comparator<SearchEntry> byScore = (a, b) -> Integer.compare(a.score(text), b.score(text));
+                Collections.sort(tracks, byScore);
+                Collections.sort(albums, byScore);
+
+                List<String> fetch = new ArrayList<>();
+                for (int i = 0; i < tracks.size() && i < SEARCH_TRACKS; i++) {
+                    String id = tracks.get(i).id;
+                    if (!isListOnly(id) && !FETCHED.containsKey(id)) fetch.add(id);
+                }
+                fetchTracks(fetch);
+
+                for (int i = 0; i < tracks.size() && i < SEARCH_TRACKS; i++) {
+                    String id = tracks.get(i).id;
+                    if (present.contains(id)) continue;
+                    String json = FETCHED.containsKey(id) ? FETCHED.get(id) : Fcensor.listTrack(id, null, null).toString();
+                    JSONObject item = new JSONObject().put("type", "track").put("track", new JSONObject(json));
+                    Object dto = Fcensor.gsonFromJson(item.toString(), itemType);
+                    if (dto != null) {
+                        add.add(dto);
+                        present.add(id);
+                    }
+                }
+                for (int i = 0; i < albums.size() && i < SEARCH_ALBUMS; i++) {
+                    String id = albums.get(i).id;
+                    if (present.contains("album:" + id)) continue;
+                    JSONObject album = Fcensor.albumJson(id);
+                    if (album == null) continue;
+                    album.remove("volumes");
+                    JSONObject item = new JSONObject().put("type", "album").put("album", album);
+                    Object dto = Fcensor.gsonFromJson(item.toString(), itemType);
+                    if (dto != null) {
+                        add.add(dto);
+                        present.add("album:" + id);
+                    }
+                }
+            }
         }
-        for (int i = 0; i < albums.size() && i < SEARCH_ALBUMS; i++) {
-            String id = albums.get(i).id;
-            if (present.contains("album:" + id)) continue;
-            JSONObject album = Fcensor.albumJson(id);
-            if (album == null) continue;
-            album.remove("volumes");
-            JSONObject item = new JSONObject().put("type", "album").put("album", album);
-            Object dto = Fcensor.gsonFromJson(item.toString(), itemType);
-            if (dto != null) add.add(dto);
+
+        if (Navidrome.isEnabled()) {
+            List<NavidromeCore.Album> navAlbums = Navidrome.searchAlbums(query, SEARCH_ALBUMS);
+            for (NavidromeCore.Album album : navAlbums) {
+                if (present.contains("album:" + album.syntheticId) || presentAlbumKeys.contains(album.normalizedCleanTitle)) {
+                    continue;
+                }
+                JSONObject json = Navidrome.albumSummaryJson(album);
+                JSONObject item = new JSONObject().put("type", "album").put("album", json);
+                Object dto = Fcensor.gsonFromJson(item.toString(), itemType);
+                if (dto != null) {
+                    add.add(dto);
+                    present.add("album:" + album.syntheticId);
+                    presentAlbumKeys.add(album.normalizedCleanTitle);
+                }
+            }
+            List<NavidromeCore.Song> navSongs = Navidrome.searchSongs(query, SEARCH_TRACKS);
+            for (NavidromeCore.Song song : navSongs) {
+                String cleanNorm = NavidromeCore.normalize(NavidromeCore.cleanTitle(song.title));
+                if (present.contains(song.syntheticId) || (!cleanNorm.isEmpty() && presentTrackKeys.contains(cleanNorm))) {
+                    continue;
+                }
+                JSONObject trackJson = Navidrome.listTrackJson(song.syntheticId, null, null);
+                if (trackJson == null) continue;
+                JSONObject item = new JSONObject().put("type", "track").put("track", trackJson);
+                Object dto = Fcensor.gsonFromJson(item.toString(), itemType);
+                if (dto != null) {
+                    add.add(dto);
+                    present.add(song.syntheticId);
+                    if (!cleanNorm.isEmpty()) presentTrackKeys.add(cleanNorm);
+                }
+            }
         }
+
         if (add.isEmpty()) return;
         list.addAll(Math.min(1, list.size()), add);
     }
@@ -501,12 +592,11 @@ public final class FcensorApi {
         if (slash <= 0) return;
         String artistId = path.substring(0, slash);
         String block = path.substring(slash + 1);
-        String releases = Fcensor.artists.get(artistId);
-        if (releases == null) return;
+        JSONObject inserts = combinedArtistInserts(artistId);
+        if (inserts == null) return;
         Object body = objectField(response);
         Object result = body != null ? objectField(body) : null;
         if (result == null) return;
-        JSONObject inserts = new JSONObject(releases);
         if (block.equals("tracks")) {
             addTracks(result, inserts.optJSONArray("tracks"));
         } else if (block.equals(ALBUMS_BLOCK)) {
@@ -515,6 +605,93 @@ public final class FcensorApi {
             Field items = jsonFieldOf(result.getClass(), "items");
             if (items != null) mutableList(result, items).clear();
             addCarouselAlbums(result, inserts.optJSONArray("albums"));
+        }
+    }
+
+    /** Combines F_ckCensor's artist releases and missing releases from Navidrome. */
+    private static JSONObject combinedArtistInserts(String artistId) throws Exception {
+        JSONArray tracks = new JSONArray();
+        JSONArray albums = new JSONArray();
+        if (Fcensor.enabled()) {
+            String fcReleases = Fcensor.artists.get(artistId);
+            if (fcReleases != null) {
+                JSONObject fc = new JSONObject(fcReleases);
+                appendAll(tracks, fc.optJSONArray("tracks"));
+                appendAll(albums, fc.optJSONArray("albums"));
+            }
+        }
+        if (Navidrome.isEnabled()) {
+            String artistName = resolveArtistName(artistId);
+            if (artistName != null && !artistName.isEmpty()) {
+                for (NavidromeCore.Song song : Navidrome.artistSongs(artistId, artistName)) {
+                    tracks.put(new JSONObject()
+                            .put("id", song.syntheticId)
+                            .put("normTitle", NavidromeCore.normalize(NavidromeCore.cleanTitle(song.title))));
+                }
+                for (NavidromeCore.Album album : Navidrome.artistAlbums(artistId, artistName)) {
+                    albums.put(new JSONObject()
+                            .put("id", album.syntheticId)
+                            .put("normTitle", album.normalizedCleanTitle));
+                }
+            }
+        }
+        if (tracks.length() == 0 && albums.length() == 0) {
+            return null;
+        }
+        JSONObject result = new JSONObject();
+        if (tracks.length() > 0) result.put("tracks", tracks);
+        if (albums.length() > 0) result.put("albums", albums);
+        return result;
+    }
+
+    private static void appendAll(JSONArray target, JSONArray source) throws Exception {
+        if (source == null) return;
+        for (int i = 0; i < source.length(); i++) {
+            target.put(source.get(i));
+        }
+    }
+
+    private static String resolveArtistName(String artistId) {
+        String cached = Navidrome.knownArtistName(artistId);
+        if (cached != null) return cached;
+        if (artistId == null || !artistId.matches("\\d+") || !FETCHED_ARTISTS.add(artistId)) {
+            return null;
+        }
+        try {
+            String body = Fcensor.httpGet(ARTIST_BRIEF_URL + artistId + "/brief-info");
+            if (body == null) return null;
+            JSONObject result = new JSONObject(body).optJSONObject("result");
+            JSONObject artist = result != null ? result.optJSONObject("artist") : null;
+            String name = artist != null ? artist.optString("name", "").trim() : "";
+            if (!name.isEmpty()) {
+                Navidrome.rememberArtistName(artistId, name);
+                return name;
+            }
+        } catch (Throwable t) {
+            Log.w(Fcensor.TAG, "Cannot resolve artist name for " + artistId, t);
+        }
+        return null;
+    }
+
+    private static String dtoTitle(Object dto) {
+        if (dto == null) return null;
+        try {
+            Field field = jsonFieldOf(dto.getClass(), "title");
+            Object value = field != null ? field.get(dto) : null;
+            return value != null ? String.valueOf(value) : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String dtoFieldString(Object dto, String fieldName) {
+        if (dto == null) return null;
+        try {
+            Field field = jsonFieldOf(dto.getClass(), fieldName);
+            Object value = field != null ? field.get(dto) : null;
+            return value != null ? String.valueOf(value) : null;
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
@@ -574,10 +751,9 @@ public final class FcensorApi {
      * then load {@code /artists/{id}/tracks} and the albums block, which get the list's releases.
      */
     private static void addProfileBlocks(Object call, Object skeleton, String artistId) throws Exception {
-        String releases = Fcensor.artists.get(artistId);
+        JSONObject inserts = combinedArtistInserts(artistId);
         Object gson = appGson;
-        if (releases == null || gson == null) return;
-        JSONObject inserts = new JSONObject(releases);
+        if (inserts == null || gson == null) return;
         boolean wantTracks = inserts.optJSONArray("tracks") != null;
         boolean wantAlbums = inserts.optJSONArray("albums") != null;
         if (!wantTracks && !wantAlbums) return;
@@ -715,6 +891,7 @@ public final class FcensorApi {
         Object template = null;
         JSONObject templateJson = null;
         Set<String> present = new HashSet<>();
+        Set<String> presentTitles = new HashSet<>();
         for (Object item : list) {
             if (item == null) continue;
             JSONObject json = new JSONObject(Fcensor.gsonToJson(item));
@@ -722,6 +899,10 @@ public final class FcensorApi {
             JSONObject album = data != null ? data.optJSONObject("album") : null;
             if (album == null) continue;
             present.add(album.optString("id"));
+            String title = album.optString("title", "");
+            if (!title.isEmpty()) {
+                presentTitles.add(NavidromeCore.normalize(NavidromeCore.cleanTitle(title)));
+            }
             if (template == null) {
                 template = item;
                 templateJson = json;
@@ -735,6 +916,10 @@ public final class FcensorApi {
             JSONObject insert = inserts.getJSONObject(i);
             String id = insert.getString("id");
             if (present.contains(id)) continue;
+            if (NavidromeCore.isSyntheticAlbumId(id)) {
+                String normTitle = insert.optString("normTitle", "");
+                if (!normTitle.isEmpty() && presentTitles.contains(normTitle)) continue;
+            }
             JSONObject source = Fcensor.albumJson(id);
             if (source == null) continue;
             JSONObject json = templateJson != null ? new JSONObject(templateJson.toString()) : new JSONObject()
