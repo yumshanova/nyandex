@@ -510,6 +510,11 @@ public final class Navidrome {
     }
 
     /** Called via reflection by NyandexSettingsActivity. */
+    public static int indexedAlbumCount() {
+        return index.albums.size();
+    }
+
+    /** Called via reflection by NyandexSettingsActivity. */
     public static String lastError() {
         return lastError;
     }

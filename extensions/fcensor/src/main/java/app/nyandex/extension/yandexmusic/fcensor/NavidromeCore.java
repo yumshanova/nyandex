@@ -496,6 +496,21 @@ public final class NavidromeCore {
                         }
                     }
                 }
+                Object albumArtistsObj = map.get("albumArtists");
+                if (albumArtistsObj instanceof List) {
+                    for (Object artistEntry : (List<?>) albumArtistsObj) {
+                        if (artistEntry instanceof Map) {
+                            String name = asString(((Map<?, ?>) artistEntry).get("name"));
+                            if (!isBlank(name) && !artistNames.contains(name)) {
+                                artistNames.add(name);
+                            }
+                        }
+                    }
+                }
+                String albumArtist = asString(map.get("displayAlbumArtist"));
+                if (!isBlank(albumArtist) && !artistNames.contains(albumArtist)) {
+                    artistNames.add(albumArtist);
+                }
                 if (artistNames.isEmpty() && !isBlank(artist)) {
                     artistNames.add(artist);
                 }

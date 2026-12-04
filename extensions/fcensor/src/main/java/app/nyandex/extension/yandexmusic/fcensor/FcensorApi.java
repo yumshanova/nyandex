@@ -69,7 +69,9 @@ public final class FcensorApi {
     private static final String ARTIST_PREFIX = "artists/{artistId}/";
     private static final String TRACKS_URL = "https://api.music.yandex.net/tracks?track-ids=";
     private static final String ARTIST_BRIEF_URL = "https://api.music.yandex.net/artists/";
-    private static final Set<String> FETCHED_ARTISTS = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Map<String, Object> ARTIST_LOCKS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> ARTIST_FAILURES = new ConcurrentHashMap<>();
+    private static final long ARTIST_RETRY_MS = 30_000L;
 
     private static final String[] HTTP_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"};
 
@@ -188,14 +190,19 @@ public final class FcensorApi {
                     template = relativeUrl(value);
                 }
             }
-            if (template == null && arguments != null && arguments.length > 0
-                    && arguments[0] instanceof String && ((String) arguments[0]).startsWith(ARTIST_URL)) {
-                artistBlock((String) arguments[0], response);
-                return;
+            if (arguments != null && arguments.length > 0 && arguments[0] instanceof String) {
+                String arg0 = (String) arguments[0];
+                if (arg0.contains(ARTIST_URL)) {
+                    artistBlock(arg0, response);
+                    return;
+                }
             }
             if (template == null || arguments == null || arguments.length == 0
                     || !(arguments[0] instanceof String)) {
                 return;
+            }
+            if (template.startsWith("/")) {
+                template = template.substring(1);
             }
             if (template.startsWith(SEARCH)) {
                 Object searchBody = objectField(response);
@@ -221,8 +228,7 @@ public final class FcensorApi {
             }
             String artistId = (String) arguments[0];
             Object body = objectField(response);
-            // The backend wrapper is read by its own adapter: its result is its only Object field.
-            Object result = body != null ? objectField(body) : null;
+            Object result = unwrapResult(body, "albums", "tracks", "items");
             if (result == null) {
                 return;
             }
@@ -233,7 +239,11 @@ public final class FcensorApi {
             if (template.startsWith(ARTIST_TRACKS)) {
                 addTracks(result, inserts.optJSONArray("tracks"));
             } else if (template.contains("albums")) {
-                addAlbums(result, inserts.optJSONArray("albums"));
+                if (jsonFieldOf(result.getClass(), "items") != null) {
+                    addCarouselAlbums(result, inserts.optJSONArray("albums"));
+                } else {
+                    addAlbums(result, inserts.optJSONArray("albums"));
+                }
             }
         } catch (Throwable t) {
             Log.w(Fcensor.TAG, "Cannot add the list's releases to a response", t);
@@ -586,8 +596,20 @@ public final class FcensorApi {
      * A block of the artist profile, loaded by URL: the popular tracks block gets the list's
      * tracks like the artist's track list, the albums carousel gets the list's own albums.
      */
+    private static Object unwrapResult(Object body, String... directFields) throws Exception {
+        if (body == null) return null;
+        for (String name : directFields) {
+            if (jsonFieldOf(body.getClass(), name) != null) {
+                return body;
+            }
+        }
+        return objectField(body);
+    }
+
     private static void artistBlock(String url, Object response) throws Exception {
-        String path = url.substring(ARTIST_URL.length()).split("\\?")[0];
+        int artistIdx = url.indexOf(ARTIST_URL);
+        if (artistIdx < 0) return;
+        String path = url.substring(artistIdx + ARTIST_URL.length()).split("\\?")[0];
         int slash = path.indexOf('/');
         if (slash <= 0) return;
         String artistId = path.substring(0, slash);
@@ -595,7 +617,7 @@ public final class FcensorApi {
         JSONObject inserts = combinedArtistInserts(artistId);
         if (inserts == null) return;
         Object body = objectField(response);
-        Object result = body != null ? objectField(body) : null;
+        Object result = unwrapResult(body, "items", "tracks", "albums");
         if (result == null) return;
         if (block.equals("tracks")) {
             addTracks(result, inserts.optJSONArray("tracks"));
@@ -605,6 +627,12 @@ public final class FcensorApi {
             Field items = jsonFieldOf(result.getClass(), "items");
             if (items != null) mutableList(result, items).clear();
             addCarouselAlbums(result, inserts.optJSONArray("albums"));
+        } else if (block.contains("albums")) {
+            if (jsonFieldOf(result.getClass(), "items") != null) {
+                addCarouselAlbums(result, inserts.optJSONArray("albums"));
+            } else {
+                addAlbums(result, inserts.optJSONArray("albums"));
+            }
         }
     }
 
@@ -628,10 +656,12 @@ public final class FcensorApi {
                             .put("id", song.syntheticId)
                             .put("normTitle", NavidromeCore.normalize(NavidromeCore.cleanTitle(song.title))));
                 }
+                int albumIndex = 0;
                 for (NavidromeCore.Album album : Navidrome.artistAlbums(artistId, artistName)) {
                     albums.put(new JSONObject()
                             .put("id", album.syntheticId)
-                            .put("normTitle", album.normalizedCleanTitle));
+                            .put("normTitle", album.normalizedCleanTitle)
+                            .put("index", albumIndex++));
                 }
             }
         }
@@ -654,23 +684,43 @@ public final class FcensorApi {
     private static String resolveArtistName(String artistId) {
         String cached = Navidrome.knownArtistName(artistId);
         if (cached != null) return cached;
-        if (artistId == null || !artistId.matches("\\d+") || !FETCHED_ARTISTS.add(artistId)) {
+        if (artistId == null || !artistId.matches("\\d+")) {
             return null;
         }
-        try {
-            String body = Fcensor.httpGet(ARTIST_BRIEF_URL + artistId + "/brief-info");
-            if (body == null) return null;
-            JSONObject result = new JSONObject(body).optJSONObject("result");
-            JSONObject artist = result != null ? result.optJSONObject("artist") : null;
-            String name = artist != null ? artist.optString("name", "").trim() : "";
-            if (!name.isEmpty()) {
-                Navidrome.rememberArtistName(artistId, name);
-                return name;
-            }
-        } catch (Throwable t) {
-            Log.w(Fcensor.TAG, "Cannot resolve artist name for " + artistId, t);
+        Object lock = ARTIST_LOCKS.get(artistId);
+        if (lock == null) {
+            Object created = new Object();
+            Object existing = ARTIST_LOCKS.putIfAbsent(artistId, created);
+            lock = existing != null ? existing : created;
         }
-        return null;
+        synchronized (lock) {
+            cached = Navidrome.knownArtistName(artistId);
+            if (cached != null) return cached;
+            Long failedAt = ARTIST_FAILURES.get(artistId);
+            long now = System.currentTimeMillis();
+            if (failedAt != null && now - failedAt < ARTIST_RETRY_MS) {
+                return null;
+            }
+            try {
+                String body = Fcensor.httpGet(ARTIST_BRIEF_URL + artistId + "/brief-info");
+                if (body == null) {
+                    ARTIST_FAILURES.put(artistId, now);
+                    return null;
+                }
+                JSONObject result = new JSONObject(body).optJSONObject("result");
+                JSONObject artist = result != null ? result.optJSONObject("artist") : null;
+                String name = artist != null ? artist.optString("name", "").trim() : "";
+                if (!name.isEmpty()) {
+                    ARTIST_FAILURES.remove(artistId);
+                    Navidrome.rememberArtistName(artistId, name);
+                    return name;
+                }
+            } catch (Throwable t) {
+                ARTIST_FAILURES.put(artistId, now);
+                Log.w(Fcensor.TAG, "Cannot resolve artist name for " + artistId, t);
+            }
+            return null;
+        }
     }
 
     private static String dtoTitle(Object dto) {
@@ -956,12 +1006,24 @@ public final class FcensorApi {
                 }
                 data.put("artists", replaced);
             }
-            Object dto = template != null
-                    ? Fcensor.gsonFromJson(json.toString(), template.getClass())
-                    : Fcensor.gsonFromJson(gson, json.toString(), itemType(listField));
+            Object dto = null;
+            if (gson != null && template != null) {
+                try {
+                    dto = Fcensor.gsonFromJson(gson, json.toString(), template.getClass());
+                } catch (Throwable ignored) {
+                }
+            }
+            if (dto == null) {
+                dto = template != null
+                        ? Fcensor.gsonFromJson(json.toString(), template.getClass())
+                        : Fcensor.gsonFromJson(gson, json.toString(), itemType(listField));
+            }
             if (dto == null) continue;
             insertAt(list, dto, insert.has("index") ? insert.getInt("index") : -1);
             added++;
+        }
+        if (added > 0) {
+            Log.d(Fcensor.TAG, "Added " + added + " album(s) to artist carousel");
         }
     }
 

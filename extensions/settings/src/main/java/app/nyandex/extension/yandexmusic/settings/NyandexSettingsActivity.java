@@ -527,15 +527,16 @@ public class NyandexSettingsActivity extends Activity {
             return;
         }
         int count = NyandexSettings.navidromeIndexedCount();
+        int albums = NyandexSettings.navidromeIndexedAlbumCount();
         String error = NyandexSettings.navidromeLastError();
         if (error != null && !error.isEmpty()) {
             statusView.setText(NyandexSettings.text(
-                    "Indexed: " + count + " track(s). Last error: " + error,
-                    "В индексе: " + count + " трек(ов). Ошибка: " + error));
+                    "Indexed: " + count + " track(s), " + albums + " album(s). Last error: " + error,
+                    "В индексе: " + count + " трек(ов), " + albums + " альб. Ошибка: " + error));
         } else {
             statusView.setText(NyandexSettings.text(
-                    "Indexed from Navidrome: " + count + " track(s).",
-                    "Загружено из Navidrome: " + count + " трек(ов)."));
+                    "Indexed from Navidrome: " + count + " track(s), " + albums + " album(s).",
+                    "Загружено из Navidrome: " + count + " трек(ов), " + albums + " альб."));
         }
     }
 
@@ -546,6 +547,7 @@ public class NyandexSettingsActivity extends Activity {
         if (button != null) setRowEnabled(button, false);
         Thread thread = new Thread(() -> {
             final String result = NyandexSettings.syncNavidrome();
+            final int albums = NyandexSettings.navidromeIndexedAlbumCount();
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (button != null) {
@@ -554,8 +556,8 @@ public class NyandexSettingsActivity extends Activity {
                 if (statusView == null) return;
                 if (result != null && result.startsWith("OK:")) {
                     statusView.setText(NyandexSettings.text(
-                            "Connected. Indexed " + result.substring(3) + " track(s).",
-                            "Подключено. Загружено треков: " + result.substring(3) + "."));
+                            "Connected. Indexed " + result.substring(3) + " track(s), " + albums + " album(s).",
+                            "Подключено. Загружено треков: " + result.substring(3) + ", альб.: " + albums + "."));
                 } else {
                     String err = result != null && result.startsWith("ERR:") ? result.substring(4) : String.valueOf(result);
                     statusView.setText(NyandexSettings.text(

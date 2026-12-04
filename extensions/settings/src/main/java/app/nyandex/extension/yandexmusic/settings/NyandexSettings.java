@@ -255,6 +255,15 @@ public final class NyandexSettings {
         }
     }
 
+    static int navidromeIndexedAlbumCount() {
+        try {
+            Class<?> navidrome = Class.forName(NAVIDROME_CLASS);
+            return (Integer) navidrome.getMethod("indexedAlbumCount").invoke(null);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     static String navidromeLastError() {
         try {
             Class<?> navidrome = Class.forName(NAVIDROME_CLASS);
