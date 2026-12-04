@@ -28,7 +28,7 @@ Nyandex не связан ни с Яндексом, ни с Morphe.
 
 Добавьте патчи в Morphe Manager как источник:
 
-<a href="https://morphe.software/add-source?github=Ser1-1y/nyandex">
+<a href="https://morphe.software/add-source?github=yumshanova/nyandex">
   <img src=".github/assets/add-to-morphe.svg" alt="Добавить в Morphe" height="48">
 </a>
 

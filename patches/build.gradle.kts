@@ -6,10 +6,10 @@ patches {
     about {
         name = "Nyandex"
         description = "Патчи на Яндекс Музыку и Яндекс Клавиатуру: кастомные тексты песен LRCLIB, Monet тема, скрытие промо, кастомизация и приватность."
-        source = "git@github.com:Ser1-1y/nyandex.git"
+        source = "git@github.com:yumshanova/nyandex.git"
         author = "Nyandex contributors"
-        contact = "https://github.com/Ser1-1y/nyandex/issues"
-        website = "https://github.com/Ser1-1y/nyandex"
+        contact = "https://github.com/yumshanova/nyandex/issues"
+        website = "https://github.com/yumshanova/nyandex"
         license = "GPLv3"
     }
 }

@@ -29,7 +29,7 @@ Nyandex is not affiliated with Yandex or Morphe.
 
 Add to Morphe Manager as a patch source:
 
-<a href="https://morphe.software/add-source?github=Ser1-1y/nyandex">
+<a href="https://morphe.software/add-source?github=yumshanova/nyandex">
   <img src=".github/assets/add-to-morphe.svg" alt="Add to Morphe" height="48">
 </a>
 
