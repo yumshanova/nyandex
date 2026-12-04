@@ -152,6 +152,7 @@ public class NyandexSettingsActivity extends Activity {
         }
         if (NyandexSettings.fcensorAvailable()) {
             addFcensorSection();
+            addNavidromeSection();
             anySection = true;
         }
         if (!anySection) {
@@ -406,6 +407,212 @@ public class NyandexSettingsActivity extends Activity {
                 NyandexSettings.preference(NyandexSettings.FCENSOR_BADGE_KEY, true),
                 checked -> NyandexSettings.setPreference(NyandexSettings.FCENSOR_BADGE_KEY, checked));
         setRowEnabled(badgeRow[0], NyandexSettings.preference(NyandexSettings.FCENSOR_ENABLED_KEY, true));
+    }
+
+    private void addNavidromeSection() {
+        addSectionHeader("Navidrome");
+        addParagraph(NyandexSettings.text(
+                "Replaces matching tracks with versions from your Navidrome server (for example, "
+                        + "uncensored originals). The rest of Yandex Music stays untouched.",
+                "Подменяет совпадающие треки версиями с вашего сервера Navidrome (например, "
+                        + "оригиналами без цензуры). Остальная Яндекс Музыка не затрагивается."));
+
+        final View[] configRows = new View[4];
+        final TextView[] statusView = new TextView[1];
+        final TextView[] syncButton = new TextView[1];
+
+        addSwitchRow(
+                NyandexSettings.text("Use Navidrome", "Использовать Navidrome"),
+                NyandexSettings.text("Stream matched tracks from your Navidrome library",
+                        "Воспроизводить совпавшие треки из вашей библиотеки Navidrome"),
+                NyandexSettings.preference(NyandexSettings.NAVIDROME_ENABLED_KEY, false),
+                checked -> {
+                    NyandexSettings.setPreference(NyandexSettings.NAVIDROME_ENABLED_KEY, checked);
+                    for (View row : configRows) setRowEnabled(row, checked);
+                    setRowEnabled(syncButton[0], checked);
+                    if (checked) {
+                        triggerNavidromeSync(statusView[0], syncButton[0]);
+                    } else {
+                        updateNavidromeStatus(statusView[0]);
+                    }
+                });
+
+        String currentUrl = NyandexSettings.stringPreference(NyandexSettings.NAVIDROME_URL_KEY, "");
+        final TextView[] urlSub = new TextView[1];
+        configRows[0] = addValueRow(
+                NyandexSettings.text("Server URL", "Адрес сервера"),
+                currentUrl.isEmpty() ? NyandexSettings.text("Not set", "Не задан") : currentUrl,
+                urlSub,
+                view -> promptText(
+                        NyandexSettings.text("Navidrome server URL", "Адрес сервера Navidrome"),
+                        "https://music.example.com",
+                        NyandexSettings.stringPreference(NyandexSettings.NAVIDROME_URL_KEY, ""),
+                        android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI,
+                        value -> {
+                            String normalized = NyandexSettings.normalizeServerUrl(value);
+                            NyandexSettings.setStringPreference(NyandexSettings.NAVIDROME_URL_KEY, normalized);
+                            urlSub[0].setText(normalized.isEmpty()
+                                    ? NyandexSettings.text("Not set", "Не задан") : normalized);
+                            if (NyandexSettings.preference(NyandexSettings.NAVIDROME_ENABLED_KEY, false)) {
+                                triggerNavidromeSync(statusView[0], syncButton[0]);
+                            }
+                        }));
+
+        String currentUser = NyandexSettings.stringPreference(NyandexSettings.NAVIDROME_USER_KEY, "");
+        final TextView[] userSub = new TextView[1];
+        configRows[1] = addValueRow(
+                NyandexSettings.text("Username", "Логин"),
+                currentUser.isEmpty() ? NyandexSettings.text("Not set", "Не задан") : currentUser,
+                userSub,
+                view -> promptText(
+                        NyandexSettings.text("Username", "Логин"),
+                        null,
+                        NyandexSettings.stringPreference(NyandexSettings.NAVIDROME_USER_KEY, ""),
+                        android.text.InputType.TYPE_CLASS_TEXT,
+                        value -> {
+                            String trimmed = value == null ? "" : value.trim();
+                            NyandexSettings.setStringPreference(NyandexSettings.NAVIDROME_USER_KEY, trimmed);
+                            userSub[0].setText(trimmed.isEmpty()
+                                    ? NyandexSettings.text("Not set", "Не задан") : trimmed);
+                            if (NyandexSettings.preference(NyandexSettings.NAVIDROME_ENABLED_KEY, false)) {
+                                triggerNavidromeSync(statusView[0], syncButton[0]);
+                            }
+                        }));
+
+        final TextView[] passSub = new TextView[1];
+        configRows[2] = addValueRow(
+                NyandexSettings.text("Password", "Пароль"),
+                NyandexSettings.navidromeHasPassword()
+                        ? NyandexSettings.text("Configured (salted token)", "Задан (токен с солью)")
+                        : NyandexSettings.text("Not set", "Не задан"),
+                passSub,
+                view -> promptText(
+                        NyandexSettings.text("Password", "Пароль"),
+                        null,
+                        "",
+                        android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                        value -> {
+                            NyandexSettings.setNavidromePassword(value);
+                            passSub[0].setText(NyandexSettings.navidromeHasPassword()
+                                    ? NyandexSettings.text("Configured (salted token)", "Задан (токен с солью)")
+                                    : NyandexSettings.text("Not set", "Не задан"));
+                            if (NyandexSettings.preference(NyandexSettings.NAVIDROME_ENABLED_KEY, false)) {
+                                triggerNavidromeSync(statusView[0], syncButton[0]);
+                            }
+                        }));
+
+        configRows[3] = addSwitchRow(
+                NyandexSettings.text("Stream original files (raw)", "Оригинальные файлы (raw)"),
+                NyandexSettings.text("Off: transcode to MP3 320 kbps for compatibility. On: stream FLAC/original as is.",
+                        "Выкл.: транскод в MP3 320 kbps для совместимости. Вкл.: поток без транскода."),
+                NyandexSettings.preference(NyandexSettings.NAVIDROME_RAW_KEY, false),
+                checked -> NyandexSettings.setPreference(NyandexSettings.NAVIDROME_RAW_KEY, checked));
+
+        statusView[0] = addParagraph("");
+        updateNavidromeStatus(statusView[0]);
+
+        syncButton[0] = addPillButton(
+                NyandexSettings.text("Sync Navidrome library", "Синхронизировать библиотеку"),
+                view -> triggerNavidromeSync(statusView[0], syncButton[0]));
+
+        boolean enabled = NyandexSettings.preference(NyandexSettings.NAVIDROME_ENABLED_KEY, false);
+        for (View row : configRows) setRowEnabled(row, enabled);
+        setRowEnabled(syncButton[0], enabled);
+    }
+
+    private void updateNavidromeStatus(TextView statusView) {
+        if (statusView == null) return;
+        if (!NyandexSettings.preference(NyandexSettings.NAVIDROME_ENABLED_KEY, false)) {
+            statusView.setText(NyandexSettings.text("Navidrome is disabled.", "Navidrome отключён."));
+            return;
+        }
+        int count = NyandexSettings.navidromeIndexedCount();
+        String error = NyandexSettings.navidromeLastError();
+        if (error != null && !error.isEmpty()) {
+            statusView.setText(NyandexSettings.text(
+                    "Indexed: " + count + " track(s). Last error: " + error,
+                    "В индексе: " + count + " трек(ов). Ошибка: " + error));
+        } else {
+            statusView.setText(NyandexSettings.text(
+                    "Indexed from Navidrome: " + count + " track(s).",
+                    "Загружено из Navidrome: " + count + " трек(ов)."));
+        }
+    }
+
+    private void triggerNavidromeSync(final TextView statusView, final TextView button) {
+        if (statusView != null) {
+            statusView.setText(NyandexSettings.text("Syncing with Navidrome…", "Синхронизация с Navidrome…"));
+        }
+        if (button != null) setRowEnabled(button, false);
+        Thread thread = new Thread(() -> {
+            final String result = NyandexSettings.syncNavidrome();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (button != null) {
+                    setRowEnabled(button, NyandexSettings.preference(NyandexSettings.NAVIDROME_ENABLED_KEY, false));
+                }
+                if (statusView == null) return;
+                if (result != null && result.startsWith("OK:")) {
+                    statusView.setText(NyandexSettings.text(
+                            "Connected. Indexed " + result.substring(3) + " track(s).",
+                            "Подключено. Загружено треков: " + result.substring(3) + "."));
+                } else {
+                    String err = result != null && result.startsWith("ERR:") ? result.substring(4) : String.valueOf(result);
+                    statusView.setText(NyandexSettings.text(
+                            "Sync failed: " + err,
+                            "Ошибка синхронизации: " + err));
+                }
+            });
+        }, "nyandex-navidrome-ui-sync");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private View addValueRow(String title, String subtitle, TextView[] subtitleOut, View.OnClickListener onClick) {
+        TextView chevron = new TextView(this);
+        chevron.setText("›");
+        chevron.setTypeface(fonts.medium);
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        chevron.setTextColor(palette.secondary);
+        chevron.setGravity(Gravity.CENTER);
+        View row = addRow(title, subtitle, chevron, dp(24), dp(24), onClick);
+        if (subtitleOut != null && subtitleOut.length > 0 && row instanceof ViewGroup) {
+            View texts = ((ViewGroup) row).getChildAt(0);
+            if (texts instanceof ViewGroup && ((ViewGroup) texts).getChildCount() > 1) {
+                View second = ((ViewGroup) texts).getChildAt(1);
+                if (second instanceof TextView) {
+                    subtitleOut[0] = (TextView) second;
+                }
+            }
+        }
+        return row;
+    }
+
+    private interface OnTextSaved {
+        void onSaved(String value);
+    }
+
+    private void promptText(String title, String hint, String currentValue, int inputType, OnTextSaved onSaved) {
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(inputType);
+        input.setSingleLine(true);
+        if (hint != null) input.setHint(hint);
+        if (currentValue != null && !currentValue.isEmpty()) {
+            input.setText(currentValue);
+            input.setSelection(currentValue.length());
+        }
+
+        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
+        container.setPadding(dp(20), dp(8), dp(20), 0);
+        container.addView(input);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(container)
+                .setPositiveButton(NyandexSettings.text("Save", "Сохранить"),
+                        (dialog, which) -> onSaved.onSaved(input.getText().toString()))
+                .setNegativeButton(NyandexSettings.text("Cancel", "Отмена"), null)
+                .show();
     }
 
     private void addBottomTabsSection() {

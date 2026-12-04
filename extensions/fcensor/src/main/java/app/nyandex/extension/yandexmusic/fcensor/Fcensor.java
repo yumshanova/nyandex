@@ -114,6 +114,7 @@ public final class Fcensor {
         if (dtoClassName != null && !dtoClassName.isEmpty()) {
             fileInfoClassName = dtoClassName;
         }
+        Navidrome.install(context);
         if (!STARTED.compareAndSet(false, true)) {
             return;
         }
@@ -124,26 +125,44 @@ public final class Fcensor {
         thread.start();
     }
 
+    /** Records track metadata from the Track constructor for Navidrome matching. */
+    public static void rememberTrack(String trackId, String title, long durationMs, List<?> artists) {
+        Navidrome.rememberTrack(trackId, title, durationMs, artists);
+    }
+
     /**
      * A response object for the replacement audio of the track, or null when the track is
-     * not in the list. The patched repository feeds it to the app's own response-to-download-info
-     * converter, so quality, codec and the "no key" marker stay in the app's format.
+     * neither matched in Navidrome nor in the F_ckCensor list. The patched repository feeds it
+     * to the app's own response-to-download-info converter, so quality, codec and the "no key"
+     * marker stay in the app's format.
      *
      * <p>The response class is renamed between app builds, so its name comes from the patch and
      * the object is built reflectively. The class has no constructor in some builds (Gson
      * creates it through {@code Unsafe}), hence the two creation paths.
      */
     public static Object fileInfo(String trackId) {
-        if (trackId == null || !enabled()) {
+        if (trackId == null) {
             return null;
         }
 
+        NavidromeCore.StreamSpec navidrome = Navidrome.streamSpec(trackId);
+        if (navidrome != null) {
+            try {
+                return buildFileInfo(navidrome.url, navidrome.quality, navidrome.codec, navidrome.bitrate);
+            } catch (Throwable t) {
+                Log.w(TAG, "Cannot build the Navidrome file-info response for " + trackId, t);
+            }
+        }
+
+        if (!enabled()) {
+            return null;
+        }
         String url = replacements.get(trackId);
         if (url == null) {
             return null;
         }
         try {
-            return buildFileInfo(url);
+            return buildFileInfo(url, REPLACEMENT_QUALITY, REPLACEMENT_CODEC, REPLACEMENT_BITRATE);
         } catch (Throwable t) {
             Log.w(TAG, "Cannot build the file-info response for " + trackId, t);
             return null;
@@ -229,13 +248,20 @@ public final class Fcensor {
         return lyrics.get(trackId);
     }
 
+    private static boolean hasReplacement(String trackId) {
+        if (trackId == null) {
+            return false;
+        }
+        return Navidrome.hasMatch(trackId) || (enabled() && replacements.containsKey(trackId));
+    }
+
     /** Whether the track gets the badge: it has replacement audio and the badge is switched on. */
     public static boolean showBadge(String trackId) {
-        return trackId != null && replacements.containsKey(trackId) && enabled() && setting(BADGE_KEY);
+        return hasReplacement(trackId) && setting(BADGE_KEY);
     }
 
     /**
-     * Makes a blocked track from the list playable, like the desktop addon does.
+     * Makes a blocked track from the list or Navidrome playable, like the desktop addon does.
      *
      * <p>The app shows the Roskomnadzor dialog instead of playing a track whose availability is
      * not {@code OK} or which carries the RKN disclaimer, so the file-info hook would never run.
@@ -243,7 +269,7 @@ public final class Fcensor {
      * disclaimer is a plain string list; both are found by shape, not by obfuscated names.
      */
     public static void unblock(String trackId, Object track) {
-        if (trackId == null || track == null || !replacements.containsKey(trackId) || !enabled()) {
+        if (trackId == null || track == null || !hasReplacement(trackId)) {
             return;
         }
         try {
@@ -285,7 +311,9 @@ public final class Fcensor {
      */
     public static Object trackDto(Object dto) {
         // The patched mapper uses the result as its argument: never turn a DTO into null.
-        if (dto == null || !enabled()) {
+        boolean fcensorOn = enabled();
+        boolean navidromeOn = Navidrome.isEnabled();
+        if (dto == null || (!fcensorOn && !navidromeOn)) {
             return dto;
         }
         try {
@@ -293,9 +321,9 @@ public final class Fcensor {
             if (trackId == null) {
                 return dto;
             }
-            String extra = metadata.get(trackId);
-            boolean replaced = replacements.containsKey(trackId);
-            if (extra == null && !replaced) {
+            String extra = fcensorOn ? metadata.get(trackId) : null;
+            boolean fcensorReplaced = fcensorOn && replacements.containsKey(trackId);
+            if (extra == null && !fcensorReplaced && !navidromeOn) {
                 return dto;
             }
 
@@ -316,7 +344,18 @@ public final class Fcensor {
                     json.put(name, values.get(name));
                 }
             }
-            if (replaced) {
+            if (navidromeOn) {
+                String dtoTitle = json.optString("title", "");
+                long dtoDuration = json.optLong("durationMs", 0L);
+                List<String> dtoArtists = extractArtistNames(json.optJSONArray("artists"));
+                Navidrome.rememberDto(trackId, dtoTitle, dtoArtists, dtoDuration);
+            }
+            boolean replaced = fcensorReplaced || Navidrome.hasMatch(trackId);
+            if (!replaced) {
+                if (extra == null) {
+                    return dto;
+                }
+            } else {
                 JSONArray currentAlbums = json.optJSONArray("albums");
                 if (currentAlbums == null || currentAlbums.length() == 0) {
                     json.put("albums", new JSONArray().put(syntheticAlbumStub(trackId, json)));
@@ -346,6 +385,23 @@ public final class Fcensor {
         }
     }
 
+    private static List<String> extractArtistNames(JSONArray artists) {
+        if (artists == null || artists.length() == 0) {
+            return Collections.emptyList();
+        }
+        List<String> names = new ArrayList<>(artists.length());
+        for (int i = 0; i < artists.length(); i++) {
+            JSONObject artist = artists.optJSONObject(i);
+            if (artist != null) {
+                String name = artist.optString("name", "").trim();
+                if (!name.isEmpty()) {
+                    names.add(name);
+                }
+            }
+        }
+        return names;
+    }
+
     /**
      * Albums that are not in the catalog: the list's own albums and one album per removed track
      * that has none (the app opens a track only inside an album). Ids of the second kind are
@@ -359,7 +415,7 @@ public final class Fcensor {
      * repository methods, so the request for an album the catalog does not have is never sent.
      */
     public static Object albumDto(String albumId, Class<?> type) {
-        if (albumId == null || type == null || !enabled()) {
+        if (albumId == null || type == null || (!enabled() && !Navidrome.isEnabled())) {
             return null;
         }
         try {
@@ -581,7 +637,7 @@ public final class Fcensor {
         return result;
     }
 
-    private static Object buildFileInfo(String url) throws Exception {
+    static Object buildFileInfo(String url, String quality, String codec, int bitrate) throws Exception {
         String className = fileInfoClassName;
         if (className == null) {
             throw new IllegalStateException("The file-info response class is not known");
@@ -592,13 +648,14 @@ public final class Fcensor {
             fileInfoClass = type;
         }
 
-        Object response = instantiate(type, url);
-        applyValues(type, response, url);
+        Object response = instantiate(type, url, quality, codec, bitrate);
+        applyValues(type, response, url, quality, codec, bitrate);
         return response;
     }
 
     /** Uses the real constructor when the build has one, otherwise Gson's Unsafe allocation. */
-    private static Object instantiate(Class<?> type, String url) throws Exception {
+    private static Object instantiate(Class<?> type, String url, String quality, String codec, int bitrate)
+            throws Exception {
         for (Constructor<?> constructor : type.getDeclaredConstructors()) {
             Class<?>[] parameters = constructor.getParameterTypes();
             if (parameters.length == 7 &&
@@ -607,9 +664,9 @@ public final class Fcensor {
                     parameters[4] == Boolean.class && parameters[5] == List.class) {
                 constructor.setAccessible(true);
                 return constructor.newInstance(
-                        REPLACEMENT_QUALITY,
-                        REPLACEMENT_CODEC,
-                        REPLACEMENT_BITRATE,
+                        quality,
+                        codec,
+                        bitrate,
                         "",
                         Boolean.FALSE,
                         Collections.singletonList(url),
@@ -642,15 +699,16 @@ public final class Fcensor {
      * NoKey marker: the player downloads the URL as plain audio instead of decrypting it.
      */
     @SuppressWarnings("unchecked")
-    private static void applyValues(Class<?> type, Object response, String url) throws Exception {
+    private static void applyValues(Class<?> type, Object response, String url,
+                                    String quality, String codec, int bitrate) throws Exception {
         Class<? extends Annotation> annotationClass = (Class<? extends Annotation>) Class.forName(
                 "com.google.gson.annotations.SerializedName");
         Method annotationValue = annotationClass.getMethod("value");
 
         Map<String, Object> values = new HashMap<>();
-        values.put("quality", REPLACEMENT_QUALITY);
-        values.put("codec", REPLACEMENT_CODEC);
-        values.put("bitrate", REPLACEMENT_BITRATE);
+        values.put("quality", quality);
+        values.put("codec", codec);
+        values.put("bitrate", bitrate);
         values.put("key", "");
         values.put("gain", Boolean.FALSE);
         values.put("urls", Collections.singletonList(url));

@@ -707,6 +707,10 @@ class YandexMusicPatchApplyTest {
             classes.any { it.type == FCENSOR_EXTENSION },
             "F_ckCensor extension class was not merged",
         )
+        assertTrue(
+            classes.any { it.type == "Lapp/nyandex/extension/yandexmusic/fcensor/Navidrome;" },
+            "Navidrome extension class was not merged",
+        )
 
         // The list refresh starts before any track model or file-info request is built, and the
         // response class name is passed from the patch because it is obfuscated in some builds.
@@ -804,6 +808,10 @@ class YandexMusicPatchApplyTest {
         assertTrue(
             calls(helper).any { it.isCall(FCENSOR_EXTENSION, "title") },
             "Track title helper does not call the extension",
+        )
+        assertTrue(
+            calls(helper).any { it.isCall(FCENSOR_EXTENSION, "rememberTrack") },
+            "Track title helper does not pass track metadata for Navidrome matching",
         )
         assertTrue(
             calls(helper).any { it.isCall(FCENSOR_EXTENSION, "unblock") },

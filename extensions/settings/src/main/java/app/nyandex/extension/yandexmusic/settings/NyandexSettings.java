@@ -50,10 +50,17 @@ public final class NyandexSettings {
     static final String HAPTICS_LONG_PRESS_KEY = "haptics_long_press";
     static final String HAPTICS_REFRESH_KEY = "haptics_refresh";
 
-    /** Keys read by the F_ckCensor extension (Fcensor). */
+    /** Keys read by the F_ckCensor and Navidrome extensions (Fcensor, Navidrome). */
     static final String FCENSOR_CLASS = "app.nyandex.extension.yandexmusic.fcensor.Fcensor";
+    static final String NAVIDROME_CLASS = "app.nyandex.extension.yandexmusic.fcensor.Navidrome";
     static final String FCENSOR_ENABLED_KEY = "fcensor_enabled";
     static final String FCENSOR_BADGE_KEY = "fcensor_badge";
+    static final String NAVIDROME_ENABLED_KEY = "navidrome_enabled";
+    static final String NAVIDROME_URL_KEY = "navidrome_url";
+    static final String NAVIDROME_USER_KEY = "navidrome_user";
+    static final String NAVIDROME_SALT_KEY = "navidrome_salt";
+    static final String NAVIDROME_TOKEN_KEY = "navidrome_token";
+    static final String NAVIDROME_RAW_KEY = "navidrome_raw";
 
     /**
      * Bottom bar tabs, by the name of the app's tab enum constant, in bar order.
@@ -180,6 +187,108 @@ public final class NyandexSettings {
     static void setPreference(String key, boolean value) {
         SharedPreferences preferences = preferences();
         if (preferences != null) preferences.edit().putBoolean(key, value).apply();
+    }
+
+    static String stringPreference(String key, String fallback) {
+        SharedPreferences preferences = preferences();
+        return preferences == null ? fallback : preferences.getString(key, fallback);
+    }
+
+    static void setStringPreference(String key, String value) {
+        SharedPreferences preferences = preferences();
+        if (preferences != null) preferences.edit().putString(key, value).apply();
+    }
+
+    static boolean navidromeHasPassword() {
+        String salt = stringPreference(NAVIDROME_SALT_KEY, "");
+        String token = stringPreference(NAVIDROME_TOKEN_KEY, "");
+        return salt != null && !salt.isEmpty() && token != null && !token.isEmpty();
+    }
+
+    static void setNavidromePassword(String password) {
+        SharedPreferences preferences = preferences();
+        if (preferences == null) return;
+        if (password == null || password.isEmpty()) {
+            preferences.edit()
+                    .remove(NAVIDROME_SALT_KEY)
+                    .remove(NAVIDROME_TOKEN_KEY)
+                    .apply();
+            return;
+        }
+        String salt = randomSalt();
+        String token = md5Hex(password + salt);
+        preferences.edit()
+                .putString(NAVIDROME_SALT_KEY, salt)
+                .putString(NAVIDROME_TOKEN_KEY, token)
+                .commit();
+    }
+
+    static String normalizeServerUrl(String raw) {
+        if (raw == null) return "";
+        String value = raw.trim();
+        if (value.isEmpty()) return "";
+        if (!value.contains("://")) value = "https://" + value;
+        while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
+        if (value.toLowerCase(Locale.ROOT).endsWith("/rest")) {
+            value = value.substring(0, value.length() - 5);
+        }
+        while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
+        return value;
+    }
+
+    static String syncNavidrome() {
+        try {
+            Class<?> navidrome = Class.forName(NAVIDROME_CLASS);
+            return String.valueOf(navidrome.getMethod("syncNow").invoke(null));
+        } catch (Throwable throwable) {
+            Log.e(TAG, "Navidrome sync failed", throwable);
+            return "ERR:" + throwable.getMessage();
+        }
+    }
+
+    static int navidromeIndexedCount() {
+        try {
+            Class<?> navidrome = Class.forName(NAVIDROME_CLASS);
+            return (Integer) navidrome.getMethod("indexedCount").invoke(null);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    static String navidromeLastError() {
+        try {
+            Class<?> navidrome = Class.forName(NAVIDROME_CLASS);
+            Object result = navidrome.getMethod("lastError").invoke(null);
+            return result == null ? null : String.valueOf(result);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String randomSalt() {
+        final String alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        StringBuilder sb = new StringBuilder(12);
+        for (int i = 0; i < 12; i++) {
+            sb.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        }
+        return sb.toString();
+    }
+
+    private static String md5Hex(String input) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+            byte[] digest = md.digest(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                int v = b & 0xFF;
+                if (v < 16) hex.append('0');
+                hex.append(Integer.toHexString(v));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The lyrics extension class, present only when the «Тексты песен из LRCLIB» patch is applied. */

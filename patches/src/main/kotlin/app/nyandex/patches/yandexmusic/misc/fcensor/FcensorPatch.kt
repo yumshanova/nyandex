@@ -70,6 +70,7 @@ private const val ALBUM_WITH_TRACKS = "albums/{albumId}/with-tracks"
 private const val TRACK_DTO = "Lcom/yandex/music/shared/dto/track/TrackDto;"
 
 private const val CONTEXT = "Landroid/content/Context;"
+private const val LIST = "Ljava/util/List;"
 private const val OBJECT_ARRAY = "[Ljava/lang/Object;"
 
 /** Transports requested from the app's file-info endpoint; only its repository passes this. */
@@ -122,7 +123,7 @@ private val BADGE_VECTOR = """
  */
 val fcensorPatch = patch(
     name = "F_ckCensor",
-    description = "Подставляет звук и названия цензурированных/удалённых треков из списка F_ckCensor.",
+    description = "Подставляет звук и названия цензурированных/удалённых треков из списка F_ckCensor и вашего сервера Navidrome.",
 ) {
     compatibleWith(COMPATIBILITY_YANDEX_MUSIC)
     category("Главные")
@@ -203,6 +204,8 @@ private fun hookTrackTitle(): String {
     val track = findTrackModel()
     track.requireField("a", STRING)
     track.requireField("c", STRING)
+    track.requireField("e", "J")
+    track.requireField("f", LIST)
 
     val mutableTrack = mutableClassDefBy(track.type)
     val helper = ImmutableMethod(
@@ -213,7 +216,7 @@ private fun hookTrackTitle(): String {
         AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
         null,
         null,
-        MutableMethodImplementation(3),
+        MutableMethodImplementation(6),
     ).toMutable()
     helper.addInstructions(
         0,
@@ -223,6 +226,9 @@ private fun hookTrackTitle(): String {
             invoke-static {v0, v1}, $FCENSOR_EXTENSION->title($STRING$STRING)$STRING
             move-result-object v1
             iput-object v1, p0, ${track.type}->c:$STRING
+            iget-wide v2, p0, ${track.type}->e:J
+            iget-object v4, p0, ${track.type}->f:$LIST
+            invoke-static/range {v0 .. v4}, $FCENSOR_EXTENSION->rememberTrack($STRING${STRING}J$LIST)V
             invoke-static {v0, p0}, $FCENSOR_EXTENSION->unblock($STRING$OBJECT)V
             return-void
         """,
