@@ -1,3 +1,9 @@
+## [1.1.0](https://github.com/yumshanova/nyandex/compare/v1.0.2...v1.1.0) (2026-12-04)
+
+### ✨ New Features
+
+* add missing Navidrome albums and tracks to artists and search ([3454df6](https://github.com/yumshanova/nyandex/commit/3454df68c299ddcc037df8da0539573b7b2ced42))
+
 ## [1.0.2](https://github.com/yumshanova/nyandex/compare/v1.0.1...v1.0.2) (2026-12-04)
 
 ### 🐛 Bug Fixes
