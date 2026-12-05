@@ -1,3 +1,14 @@
+## [1.2.0](https://github.com/yumshanova/nyandex/compare/v1.1.2...v1.2.0) (2026-12-05)
+
+### ✨ New Features
+
+* add animated album covers from Apple Music ([a54b2cb](https://github.com/yumshanova/nyandex/commit/a54b2cb8ab056721242dec41ed04f41088de9e79))
+
+### 🐛 Bug Fixes
+
+* add AndroidManifest.xml for apple-covers extension ([82e4b80](https://github.com/yumshanova/nyandex/commit/82e4b803bea5093dec5ad8174bc4fe16937536eb))
+* align AppleMusicCoversCoreTest source discovery with LrcLibCoreTest ([16a4c1b](https://github.com/yumshanova/nyandex/commit/16a4c1b7b9d8e0658bf602d7093498a81cdbe5fe))
+
 ## [1.1.2](https://github.com/yumshanova/nyandex/compare/v1.1.1...v1.1.2) (2026-12-04)
 
 ### 🐛 Bug Fixes
