@@ -92,26 +92,19 @@ class GaplessCoreTest {
     }
 
     private fun compileCore(): Class<*> {
-        val candidates = listOf(
-            File("extensions/gapless/src/main/java/app/nyandex/extension/yandexmusic/gapless/GaplessCore.java"),
-            File("../extensions/gapless/src/main/java/app/nyandex/extension/yandexmusic/gapless/GaplessCore.java"),
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }
+            .first { File(it, "extensions/gapless").isDirectory }
+        val source = File(
+            root,
+            "extensions/gapless/src/main/java/app/nyandex/extension/yandexmusic/gapless/GaplessCore.java",
         )
-        val source = candidates.firstOrNull { it.isFile }
-            ?: error("GaplessCore.java not found from ${File(".").absolutePath}")
-
+        val classesDir = createTempDirectory("gapless-core-test").toFile()
+        classesDir.deleteOnExit()
         val compiler = ToolProvider.getSystemJavaCompiler()
             ?: error("A JDK is required to compile GaplessCore")
-        val classesDir = createTempDirectory("gapless-core-test").toFile()
-        val ok = compiler.getTask(
-            null,
-            null,
-            null,
-            listOf("-d", classesDir.absolutePath, source.absolutePath),
-            null,
-            null,
-        ).call()
-        assertTrue(ok, "Failed to compile GaplessCore.java")
-        return URLClassLoader(arrayOf(classesDir.toURI().toURL()))
-            .loadClass("app.nyandex.extension.yandexmusic.gapless.GaplessCore")
+        val result = compiler.run(null, null, null, "-d", classesDir.path, "--release", "17", source.path)
+        assertEquals(0, result, "Failed to compile GaplessCore.java")
+        val loader = URLClassLoader(arrayOf(classesDir.toURI().toURL()), javaClass.classLoader)
+        return loader.loadClass("app.nyandex.extension.yandexmusic.gapless.GaplessCore")
     }
 }
