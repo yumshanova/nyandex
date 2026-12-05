@@ -127,9 +127,7 @@ public final class AppleMusicCoversCore {
         if (html == null || html.isEmpty() || targetAlbum == null || targetAlbum.trim().isEmpty()) {
             return null;
         }
-        Matcher matcher = SERIALIZED_SERVER_DATA.matcher(html);
-        if (!matcher.find()) return null;
-        String jsonText = matcher.group(1);
+        String jsonText = extractSerializedServerData(html);
         if (jsonText == null || jsonText.isEmpty()) return null;
         Object parsed;
         try {
@@ -264,20 +262,20 @@ public final class AppleMusicCoversCore {
      */
     public static String extractAnimatedCoverUrl(String html) {
         if (html == null || html.isEmpty()) return null;
-        Matcher matcher = SERIALIZED_SERVER_DATA.matcher(html);
-        if (!matcher.find()) return null;
-        String jsonText = matcher.group(1);
+        String jsonText = extractSerializedServerData(html);
         if (jsonText == null || jsonText.isEmpty()) return null;
+        return extractAnimatedCoverUrlFromJson(jsonText);
+    }
 
-        Object parsed;
+    /** Extract animated cover URL directly from the {@code serialized-server-data} JSON payload. */
+    public static String extractAnimatedCoverUrlFromJson(String jsonText) {
+        if (jsonText == null || jsonText.isEmpty()) return null;
+        Map<?, ?> headerItem;
         try {
-            parsed = parseJson(jsonText);
+            headerItem = new JsonReader(jsonText).parseHeaderItemOnly();
         } catch (IllegalArgumentException ignored) {
             return null;
         }
-        if (!(parsed instanceof Map)) return null;
-
-        Map<?, ?> headerItem = findHeaderItem((Map<?, ?>) parsed);
         if (headerItem == null) return null;
 
         String square = extractVideoFromNode(headerItem.get("videoArtwork"), "motionDetailSquare");
@@ -287,6 +285,39 @@ public final class AppleMusicCoversCore {
         if (isValidHlsUrl(tall)) return tall;
 
         return null;
+    }
+
+    private static String extractSerializedServerData(String html) {
+        int searchFrom = 0;
+        while (searchFrom < html.length()) {
+            int idPos = html.indexOf("serialized-server-data", searchFrom);
+            if (idPos < 0) break;
+            int openTag = html.lastIndexOf('<', idPos);
+            int closeTag = html.indexOf('>', idPos);
+            if (openTag >= 0 && closeTag > idPos) {
+                int betweenClose = html.indexOf('>', openTag);
+                if (betweenClose == closeTag
+                        && html.regionMatches(true, openTag, "<script", 0, 7)) {
+                    int endScript = indexOfIgnoreCase(html, "</script", closeTag + 1);
+                    if (endScript > closeTag) {
+                        return html.substring(closeTag + 1, endScript);
+                    }
+                }
+            }
+            searchFrom = idPos + 22;
+        }
+        Matcher matcher = SERIALIZED_SERVER_DATA.matcher(html);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    private static int indexOfIgnoreCase(String haystack, String needle, int fromIndex) {
+        int limit = haystack.length() - needle.length();
+        for (int i = Math.max(0, fromIndex); i <= limit; i++) {
+            if (haystack.regionMatches(true, i, needle, 0, needle.length())) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** Normalized cache key for an (artist, album) pair. */
@@ -361,33 +392,6 @@ public final class AppleMusicCoversCore {
 
     static boolean isValidHlsUrl(String url) {
         return url != null && url.startsWith("https://") && url.contains(".m3u8");
-    }
-
-    private static Map<?, ?> findHeaderItem(Map<?, ?> root) {
-        Object dataObj = root.get("data");
-        if (!(dataObj instanceof List)) return null;
-        List<?> dataList = (List<?>) dataObj;
-        if (dataList.isEmpty() || !(dataList.get(0) instanceof Map)) return null;
-        Object innerData = ((Map<?, ?>) dataList.get(0)).get("data");
-        if (!(innerData instanceof Map)) return null;
-        Object sectionsObj = ((Map<?, ?>) innerData).get("sections");
-        if (!(sectionsObj instanceof List)) return null;
-        List<?> sections = (List<?>) sectionsObj;
-        for (Object secObj : sections) {
-            if (!(secObj instanceof Map)) continue;
-            Object itemsObj = ((Map<?, ?>) secObj).get("items");
-            if (!(itemsObj instanceof List)) continue;
-            List<?> items = (List<?>) itemsObj;
-            if (!items.isEmpty() && items.get(0) instanceof Map) {
-                Map<?, ?> first = (Map<?, ?>) items.get(0);
-                if (first.containsKey("videoArtwork") || first.containsKey("tallVideoArtwork")
-                        || first.containsKey("artwork")) {
-                    return first;
-                }
-            }
-            break;
-        }
-        return null;
     }
 
     private static String extractVideoFromNode(Object artworkNode, String motionKey) {
@@ -539,6 +543,229 @@ public final class AppleMusicCoversCore {
             Object v = readValue();
             skipWhitespace();
             return v;
+        }
+
+        /**
+         * Streaming fast-path for album pages: walks only {@code data[0].data.sections[0].items[0]}
+         * without allocating maps/lists for tracklists, recommendations, or trailing JSON.
+         */
+        Map<String, Object> parseHeaderItemOnly() {
+            skipWhitespace();
+            if (pos >= s.length() || s.charAt(pos) != '{') return null;
+            pos++;
+            skipWhitespace();
+            if (pos < s.length() && s.charAt(pos) == '}') return null;
+            while (pos < s.length()) {
+                skipWhitespace();
+                if (s.charAt(pos) != '"') throw new IllegalArgumentException("Expected key at " + pos);
+                String key = readString();
+                consumeColon();
+                if ("data".equals(key)) {
+                    return readFirstDataElementHeader();
+                }
+                skipValue();
+                if (!consumeCommaOrEnd('}')) break;
+            }
+            return null;
+        }
+
+        private Map<String, Object> readFirstDataElementHeader() {
+            skipWhitespace();
+            if (pos >= s.length() || s.charAt(pos) != '[') return null;
+            pos++;
+            skipWhitespace();
+            if (pos >= s.length() || s.charAt(pos) == ']' || s.charAt(pos) != '{') return null;
+            pos++;
+            skipWhitespace();
+            if (pos < s.length() && s.charAt(pos) == '}') return null;
+            while (pos < s.length()) {
+                skipWhitespace();
+                if (s.charAt(pos) != '"') throw new IllegalArgumentException("Expected key at " + pos);
+                String key = readString();
+                consumeColon();
+                if ("data".equals(key)) {
+                    return readInnerDataSections();
+                }
+                skipValue();
+                if (!consumeCommaOrEnd('}')) break;
+            }
+            return null;
+        }
+
+        private Map<String, Object> readInnerDataSections() {
+            skipWhitespace();
+            if (pos >= s.length() || s.charAt(pos) != '{') return null;
+            pos++;
+            skipWhitespace();
+            if (pos < s.length() && s.charAt(pos) == '}') return null;
+            while (pos < s.length()) {
+                skipWhitespace();
+                if (s.charAt(pos) != '"') throw new IllegalArgumentException("Expected key at " + pos);
+                String key = readString();
+                consumeColon();
+                if ("sections".equals(key)) {
+                    return readSectionsFirstItemsHeader();
+                }
+                skipValue();
+                if (!consumeCommaOrEnd('}')) break;
+            }
+            return null;
+        }
+
+        private Map<String, Object> readSectionsFirstItemsHeader() {
+            skipWhitespace();
+            if (pos >= s.length() || s.charAt(pos) != '[') return null;
+            pos++;
+            skipWhitespace();
+            if (pos < s.length() && s.charAt(pos) == ']') return null;
+            while (pos < s.length()) {
+                skipWhitespace();
+                if (s.charAt(pos) == '{') {
+                    pos++;
+                    skipWhitespace();
+                    if (pos < s.length() && s.charAt(pos) == '}') {
+                        pos++;
+                    } else {
+                        while (pos < s.length()) {
+                            skipWhitespace();
+                            if (s.charAt(pos) != '"') {
+                                throw new IllegalArgumentException("Expected key at " + pos);
+                            }
+                            String key = readString();
+                            consumeColon();
+                            if ("items".equals(key)) {
+                                skipWhitespace();
+                                if (pos < s.length() && s.charAt(pos) == '[') {
+                                    pos++;
+                                    skipWhitespace();
+                                    if (pos >= s.length() || s.charAt(pos) == ']' || s.charAt(pos) != '{') {
+                                        return null;
+                                    }
+                                    return readHeaderArtworkFields();
+                                }
+                                skipValue();
+                            } else {
+                                skipValue();
+                            }
+                            if (!consumeCommaOrEnd('}')) break;
+                        }
+                    }
+                } else {
+                    skipValue();
+                }
+                if (!consumeCommaOrEnd(']')) break;
+            }
+            return null;
+        }
+
+        private Map<String, Object> readHeaderArtworkFields() {
+            pos++; // '{'
+            skipWhitespace();
+            if (pos < s.length() && s.charAt(pos) == '}') return null;
+            Map<String, Object> header = new LinkedHashMap<>(4);
+            boolean hasArtworkKey = false;
+            while (pos < s.length()) {
+                skipWhitespace();
+                if (s.charAt(pos) != '"') throw new IllegalArgumentException("Expected key at " + pos);
+                String key = readString();
+                consumeColon();
+                if ("videoArtwork".equals(key) || "tallVideoArtwork".equals(key)) {
+                    header.put(key, readValue());
+                    hasArtworkKey = true;
+                } else if ("artwork".equals(key)) {
+                    skipValue();
+                    hasArtworkKey = true;
+                } else {
+                    skipValue();
+                }
+                if (!consumeCommaOrEnd('}')) break;
+            }
+            return hasArtworkKey ? header : null;
+        }
+
+        private void consumeColon() {
+            skipWhitespace();
+            if (pos >= s.length() || s.charAt(pos) != ':') {
+                throw new IllegalArgumentException("Expected ':' at " + pos);
+            }
+            pos++;
+        }
+
+        private boolean consumeCommaOrEnd(char closeChar) {
+            skipWhitespace();
+            if (pos >= s.length()) throw new IllegalArgumentException("Unexpected EOF");
+            char next = s.charAt(pos++);
+            if (next == closeChar) return false;
+            if (next != ',') {
+                throw new IllegalArgumentException("Expected ',' or '" + closeChar + "' at " + (pos - 1));
+            }
+            return true;
+        }
+
+        private void skipValue() {
+            skipWhitespace();
+            if (pos >= s.length()) throw new IllegalArgumentException("Unexpected EOF");
+            char c = s.charAt(pos);
+            switch (c) {
+                case '{':
+                case '[':
+                    skipContainer();
+                    return;
+                case '"':
+                    skipString();
+                    return;
+                case 't':
+                    pos += 4;
+                    return;
+                case 'f':
+                    pos += 5;
+                    return;
+                case 'n':
+                    pos += 4;
+                    return;
+                default:
+                    while (pos < s.length()) {
+                        char n = s.charAt(pos);
+                        if ((n >= '0' && n <= '9') || n == '-' || n == '+' || n == '.' || n == 'e' || n == 'E') {
+                            pos++;
+                        } else {
+                            break;
+                        }
+                    }
+            }
+        }
+
+        private void skipContainer() {
+            int depth = 0;
+            while (pos < s.length()) {
+                char c = s.charAt(pos);
+                if (c == '"') {
+                    skipString();
+                } else if (c == '{' || c == '[') {
+                    depth++;
+                    pos++;
+                } else if (c == '}' || c == ']') {
+                    pos++;
+                    if (--depth == 0) return;
+                } else {
+                    pos++;
+                }
+            }
+            throw new IllegalArgumentException("Unterminated container");
+        }
+
+        private void skipString() {
+            pos++; // '"'
+            while (pos < s.length()) {
+                char c = s.charAt(pos++);
+                if (c == '"') return;
+                if (c == '\\') {
+                    if (pos >= s.length()) throw new IllegalArgumentException("Dangling escape");
+                    char esc = s.charAt(pos++);
+                    if (esc == 'u') pos += 4;
+                }
+            }
+            throw new IllegalArgumentException("Unterminated string");
         }
 
         private Object readValue() {
