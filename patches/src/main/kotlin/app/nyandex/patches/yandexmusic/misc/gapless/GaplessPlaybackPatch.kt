@@ -193,9 +193,15 @@ private fun discoverPlayerBindings(): PlayerBindings {
     } ?: throw PatchException("Listeners list field not found in $managerType.${moveListenersMethod.name}")
 
     val listenerInterface = moveInsns.firstNotNullOfOrNull { insn ->
-        if (insn.opcode != Opcode.INVOKE_INTERFACE) return@firstNotNullOfOrNull null
         val ref = insn.methodReference() ?: return@firstNotNullOfOrNull null
-        if (ref.parameterTypes.size == 1) ref.definingClass else null
+        when (insn.opcode) {
+            Opcode.INVOKE_VIRTUAL -> {
+                val param = ref.parameterTypes.singleOrNull()?.toString() ?: return@firstNotNullOfOrNull null
+                if (param != OBJECT && param != "Ljava/lang/String;" && param.startsWith("L")) param else null
+            }
+            Opcode.INVOKE_INTERFACE -> if (ref.parameterTypes.size == 1) ref.definingClass else null
+            else -> null
+        }
     } ?: throw PatchException("Listener interface not found in ${moveListenersMethod.name}")
 
     // Active holder getter (manager.S(): Holder) is called around moveListenersIdx
@@ -347,7 +353,9 @@ private fun discoverPlayerBindings(): PlayerBindings {
     val setPlayWhenReadyMethod = hostClass.methods.singleOrNull { m ->
         m.parameterTypes.map(Any::toString) == listOf("Z") &&
             m.returnType == "V" &&
-            m.instructionsList().any { it.methodReference() == kkvSetPlayWhenReadyMethod }
+            m.instructionsList().let { insns ->
+                insns.size <= 10 && insns.any { it.methodReference() == kkvSetPlayWhenReadyMethod }
+            }
     } ?: throw PatchException("setPlayWhenReady(Z)V not found on ${hostClass.type}")
 
     // Locate Lust (implements listenerInterface and calls updateStateMethod)
