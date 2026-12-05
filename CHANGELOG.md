@@ -1,3 +1,9 @@
+## [1.3.2](https://github.com/yumshanova/nyandex/compare/v1.3.1...v1.3.2) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* fix missing smali semicolons in GaplessPlaybackPatch ([89c5790](https://github.com/yumshanova/nyandex/commit/89c5790932ac037f9043b457d79058ea0ced2000))
+
 ## [1.3.1](https://github.com/yumshanova/nyandex/compare/v1.3.0...v1.3.1) (2026-12-05)
 
 ### 🔧 Improvements
