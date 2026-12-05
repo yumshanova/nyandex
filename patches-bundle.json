@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-05T02:15:11",
-  "description": "## [1.2.0](https://github.com/yumshanova/nyandex/compare/v1.1.2...v1.2.0) (2026-12-05)\n\n### ✨ New Features\n\n* add animated album covers from Apple Music ([a54b2cb](https://github.com/yumshanova/nyandex/commit/a54b2cb8ab056721242dec41ed04f41088de9e79))\n\n### 🐛 Bug Fixes\n\n* add AndroidManifest.xml for apple-covers extension ([82e4b80](https://github.com/yumshanova/nyandex/commit/82e4b803bea5093dec5ad8174bc4fe16937536eb))\n* align AppleMusicCoversCoreTest source discovery with LrcLibCoreTest ([16a4c1b](https://github.com/yumshanova/nyandex/commit/16a4c1b7b9d8e0658bf602d7093498a81cdbe5fe))",
-  "download_url": "https://github.com/yumshanova/nyandex/releases/download/v1.2.0/patches-1.2.0.mpp",
+  "created_at": "2026-12-05T13:51:02",
+  "description": "## [1.3.0](https://github.com/yumshanova/nyandex/compare/v1.2.0...v1.3.0) (2026-12-05)\n\n### ✨ New Features\n\n* add gapless playback patch ([d75640a](https://github.com/yumshanova/nyandex/commit/d75640a6e61d92236f153f7f71dd37181a833da6))\n\n### 🐛 Bug Fixes\n\n* add gapless extension manifest and fix kotlin label ([b2656a1](https://github.com/yumshanova/nyandex/commit/b2656a18bc7c737377d2270a76ef5aef78a39a46))\n* fix GaplessCoreTest compiler invocation ([17b3bb2](https://github.com/yumshanova/nyandex/commit/17b3bb22e326534dcd92066897d4e82b5bc8ebd2))",
+  "download_url": "https://github.com/yumshanova/nyandex/releases/download/v1.3.0/patches-1.3.0.mpp",
   "signature_download_url": "",
-  "version": "1.2.0"
+  "version": "1.3.0"
 }

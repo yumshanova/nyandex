@@ -1,3 +1,14 @@
+## [1.3.0](https://github.com/yumshanova/nyandex/compare/v1.2.0...v1.3.0) (2026-12-05)
+
+### ✨ New Features
+
+* add gapless playback patch ([d75640a](https://github.com/yumshanova/nyandex/commit/d75640a6e61d92236f153f7f71dd37181a833da6))
+
+### 🐛 Bug Fixes
+
+* add gapless extension manifest and fix kotlin label ([b2656a1](https://github.com/yumshanova/nyandex/commit/b2656a18bc7c737377d2270a76ef5aef78a39a46))
+* fix GaplessCoreTest compiler invocation ([17b3bb2](https://github.com/yumshanova/nyandex/commit/17b3bb22e326534dcd92066897d4e82b5bc8ebd2))
+
 ## [1.2.0](https://github.com/yumshanova/nyandex/compare/v1.1.2...v1.2.0) (2026-12-05)
 
 ### ✨ New Features
