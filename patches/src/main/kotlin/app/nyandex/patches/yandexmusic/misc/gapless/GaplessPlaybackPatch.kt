@@ -643,7 +643,7 @@ private fun patchSwapPlayer(bindings: PlayerBindings) {
             :nyandex_try_start
             invoke-virtual {p0, p1}, $hostType->$ORIG_SWAP_METHOD($paramsType)V
             :nyandex_try_end
-            .catchall {:nyandex_try_start .. :nyandex_try_end} :nyandex_catch
+            .catch Ljava/lang/Throwable; {:nyandex_try_start .. :nyandex_try_end} :nyandex_catch
             invoke-static {p0}, $GAPLESS_EXTENSION->onExitSwap(Ljava/lang/Object;)V
             return-void
             :nyandex_catch
@@ -729,7 +729,7 @@ private fun addBridgeMethods(bindings: PlayerBindings) {
             if-eqz v2, :nyandex_no_preheat
             invoke-virtual {v2}, ${f0.type}->${m0.name}()Ljava/lang/Object;
             move-result-object v2
-            check-cast v2, Ljava/lang/Number
+            check-cast v2, Ljava/lang/Number;
             invoke-virtual {v2}, Ljava/lang/Number;->floatValue()F
             move-result v2
             const/high16 v3, 0x3f800000
@@ -739,7 +739,7 @@ private fun addBridgeMethods(bindings: PlayerBindings) {
             if-eqz v2, :nyandex_no_preheat
             invoke-virtual {v2}, ${f1.type}->${m1.name}()Ljava/lang/Object;
             move-result-object v2
-            check-cast v2, Ljava/lang/Number
+            check-cast v2, Ljava/lang/Number;
             invoke-virtual {v2}, Ljava/lang/Number;->floatValue()F
             move-result v2
             cmpg-float v4, v2, v3
@@ -851,7 +851,7 @@ private fun addBridgeMethods(bindings: PlayerBindings) {
                 iget-object v0, p0, $hostType->${bindings.managerFieldOnHost.name}:$mgrType
                 if-eqz v0, :nyandex_done
                 iget-object v0, v0, $mgrType->${bindings.listenersField.name}:Ljava/lang/Object;
-                check-cast v0, Ljava/util/ArrayList
+                check-cast v0, Ljava/util/ArrayList;
                 if-eqz v0, :nyandex_done
                 invoke-virtual {v0}, Ljava/util/ArrayList;->size()I
                 move-result v1
