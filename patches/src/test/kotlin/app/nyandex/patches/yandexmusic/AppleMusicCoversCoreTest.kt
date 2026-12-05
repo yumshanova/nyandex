@@ -159,15 +159,18 @@ class AppleMusicCoversCoreTest {
     }
 
     private fun compileCore(): Class<*> {
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }
+            .first { File(it, "extensions/apple-covers").isDirectory }
         val source = File(
-            "../extensions/apple-covers/src/main/java/app/nyandex/extension/yandexmusic/covers/AppleMusicCoversCore.java",
-        ).let { if (it.isFile) it else File("extensions/apple-covers/src/main/java/app/nyandex/extension/yandexmusic/covers/AppleMusicCoversCore.java") }
+            root,
+            "extensions/apple-covers/src/main/java/app/nyandex/extension/yandexmusic/covers/AppleMusicCoversCore.java",
+        )
         val output = createTempDirectory("apple-covers-core-test").toFile()
         output.deleteOnExit()
         val compiler = ToolProvider.getSystemJavaCompiler()
-        val result = compiler.run(null, null, null, "-d", output.path, source.path)
+        val result = compiler.run(null, null, null, "-d", output.path, "--release", "17", source.path)
         assertEquals(0, result, "AppleMusicCoversCore.java did not compile")
-        val loader = URLClassLoader(arrayOf(output.toURI().toURL()))
+        val loader = URLClassLoader(arrayOf(output.toURI().toURL()), javaClass.classLoader)
         return loader.loadClass("app.nyandex.extension.yandexmusic.covers.AppleMusicCoversCore")
     }
 }
