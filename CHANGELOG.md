@@ -1,3 +1,13 @@
+## [1.3.1](https://github.com/yumshanova/nyandex/compare/v1.3.0...v1.3.1) (2026-12-05)
+
+### 🔧 Improvements
+
+* optimize Apple Music cover fetching and JSON parsing ([4836175](https://github.com/yumshanova/nyandex/commit/48361755b7a22726e2f0518b6bb6add2da5e7058))
+
+### 🐛 Bug Fixes
+
+* fix GaplessPlaybackPatch listener interface and setPlayWhenReady discovery ([be4e85a](https://github.com/yumshanova/nyandex/commit/be4e85a1cd01057c564d66041238ed2480282b80))
+
 ## [1.3.0](https://github.com/yumshanova/nyandex/compare/v1.2.0...v1.3.0) (2026-12-05)
 
 ### ✨ New Features
