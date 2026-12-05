@@ -170,7 +170,7 @@ private fun discoverPlayerBindings(): PlayerBindings {
 
     // Find holder fields & idle field in swapPlayer right before seekCallIdx
     val moveListenersIdx = swapInsns.indexOfFirst { insn ->
-        val ref = insn.methodReference() ?: return@firstNotNullOfOrNull false
+        val ref = insn.methodReference() ?: return@indexOfFirst false
         ref.definingClass == managerType &&
             insn.opcode == Opcode.INVOKE_VIRTUAL &&
             ref.parameterTypes.size == 2 &&
