@@ -159,6 +159,10 @@ public class NyandexSettingsActivity extends Activity {
             addAppleCoversSection();
             anySection = true;
         }
+        if (NyandexSettings.gaplessAvailable()) {
+            addGaplessSection();
+            anySection = true;
+        }
         if (!anySection) {
             addSectionHeader(NyandexSettings.text("Nothing to set up", "Настраивать нечего"));
             addParagraph(NyandexSettings.text(
@@ -385,6 +389,19 @@ public class NyandexSettingsActivity extends Activity {
         } catch (Throwable ignored) {
         }
         for (View row : hapticRows) setRowEnabled(row, systemHaptics);
+    }
+
+    private void addGaplessSection() {
+        addSectionHeader(NyandexSettings.text("Playback", "Воспроизведение"));
+        addParagraph(NyandexSettings.text(
+                "Removes pauses between consecutive tracks when crossfade is off.",
+                "Убирает паузы между следующими друг за другом треками при выключенном кроссфейде."));
+        addSwitchRow(
+                NyandexSettings.text("Gapless playback", "Бесшовное воспроизведение"),
+                NyandexSettings.text("Start the next preloaded track seamlessly at track end",
+                        "Запускать предзагруженный следующий трек без паузы в конце трека"),
+                NyandexSettings.preference(NyandexSettings.GAPLESS_ENABLED_KEY, true),
+                checked -> NyandexSettings.setPreference(NyandexSettings.GAPLESS_ENABLED_KEY, checked));
     }
 
     private void addAppleCoversSection() {

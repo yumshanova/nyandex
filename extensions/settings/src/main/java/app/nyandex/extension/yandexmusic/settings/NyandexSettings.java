@@ -54,9 +54,11 @@ public final class NyandexSettings {
     static final String FCENSOR_CLASS = "app.nyandex.extension.yandexmusic.fcensor.Fcensor";
     static final String NAVIDROME_CLASS = "app.nyandex.extension.yandexmusic.fcensor.Navidrome";
     static final String APPLE_COVERS_CLASS = "app.nyandex.extension.yandexmusic.covers.AppleMusicCovers";
+    static final String GAPLESS_CLASS = "app.nyandex.extension.yandexmusic.gapless.GaplessPlayback";
     static final String FCENSOR_ENABLED_KEY = "fcensor_enabled";
     static final String FCENSOR_BADGE_KEY = "fcensor_badge";
     static final String APPLE_COVERS_KEY = "apple_music_covers";
+    static final String GAPLESS_ENABLED_KEY = "gapless_playback";
     static final String NAVIDROME_ENABLED_KEY = "navidrome_enabled";
     static final String NAVIDROME_URL_KEY = "navidrome_url";
     static final String NAVIDROME_USER_KEY = "navidrome_user";
@@ -183,6 +185,10 @@ public final class NyandexSettings {
 
     static boolean appleCoversAvailable() {
         return classPresent(APPLE_COVERS_CLASS);
+    }
+
+    static boolean gaplessAvailable() {
+        return classPresent(GAPLESS_CLASS);
     }
 
     static int clearAppleCoversCache() {

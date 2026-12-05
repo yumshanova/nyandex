@@ -14,6 +14,8 @@ import app.nyandex.patches.yandexmusic.misc.billing.disablePlayBillingPatch
 import app.nyandex.patches.yandexmusic.misc.entitlement.unlockYandexPlusPatch
 import app.nyandex.patches.yandexmusic.misc.fcensor.FCENSOR_EXTENSION
 import app.nyandex.patches.yandexmusic.misc.fcensor.fcensorPatch
+import app.nyandex.patches.yandexmusic.misc.gapless.GAPLESS_EXTENSION
+import app.nyandex.patches.yandexmusic.misc.gapless.gaplessPlaybackPatch
 import app.nyandex.patches.yandexmusic.misc.haptics.HAPTICS_HOOK
 import app.nyandex.patches.yandexmusic.misc.haptics.hapticFeedbackPatch
 import app.nyandex.patches.yandexmusic.misc.lyrics.LRCLIB_EXTENSION
@@ -200,6 +202,7 @@ class YandexMusicPatchApplyTest {
                 isolatePassportAccountPatch,
                 lyricsFallbackPatch,
                 appleCoversPatch,
+                gaplessPlaybackPatch,
                 fcensorPatch,
                 nyandexSettingsPatch,
                 hideBottomBarTabsPatch,
@@ -264,6 +267,7 @@ class YandexMusicPatchApplyTest {
         verifyTrackCacheRow(dexFiles)
         verifyShareLinks(dexFiles)
         verifyAppleCovers(dexFiles)
+        verifyGaplessPlayback(dexFiles)
         verifySettingsAndTabs(dexFiles, output)
         verifyHaptics(dexFiles)
         verifyHidePromo(dexFiles)
@@ -951,6 +955,37 @@ class YandexMusicPatchApplyTest {
             } == true
         }
         assert(callers >= 3) { "Expected at least 3 nyandexResolveAlbumVideoUrl callers, found $callers" }
+    }
+
+    private fun verifyGaplessPlayback(dexFiles: List<DexFile>) {
+        val classes = dexFiles.flatMap { it.classes }
+        val extension = classes.singleOrNull { it.type == GAPLESS_EXTENSION }
+            ?: error("GaplessPlayback extension class is missing from patched dex")
+        assertTrue(
+            extension.methods.any { it.name == "shouldSkipSeek" },
+            "GaplessPlayback.shouldSkipSeek is missing",
+        )
+        assertTrue(
+            extension.methods.any { it.name == "onPreheated" },
+            "GaplessPlayback.onPreheated is missing",
+        )
+        val bridgeHosts = classes.filter { classDef ->
+            classDef.methods.any { it.name == "nyandexReadSnapshot" } &&
+                classDef.methods.any { it.name == "nyandexTriggerEnded" } &&
+                classDef.methods.any { it.name == "nyandexNotifyReady" } &&
+                classDef.methods.any { it.name == "nyandexStopPlayer" } &&
+                classDef.methods.any { it.name == "nyandexSetPlayWhenReady" } &&
+                classDef.methods.any { it.name == "nyandexOrigSwap" }
+        }
+        assertEquals(1, bridgeHosts.size, "Expected one host class with gapless bridge methods")
+
+        val allCalls = classes.flatMap { it.methods }.flatMap { calls(it) }
+        assertTrue(allCalls.any { it.isCall(GAPLESS_EXTENSION, "shouldSkipSeek") })
+        assertTrue(allCalls.any { it.isCall(GAPLESS_EXTENSION, "coerceSkipReseek") })
+        assertTrue(allCalls.any { it.isCall(GAPLESS_EXTENSION, "applyPlayWhenReadyAndNotify") })
+        assertTrue(allCalls.any { it.isCall(GAPLESS_EXTENSION, "stopOutgoingPlayer") })
+        assertTrue(allCalls.any { it.isCall(GAPLESS_EXTENSION, "onPreheated") })
+        assertTrue(allCalls.any { it.isCall(GAPLESS_EXTENSION, "onPlayWhenReadyChanged") })
     }
 
     private fun verifyShareLinks(dexFiles: List<DexFile>) {
