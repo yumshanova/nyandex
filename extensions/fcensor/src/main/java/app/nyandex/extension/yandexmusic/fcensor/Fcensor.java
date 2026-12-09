@@ -54,29 +54,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @SuppressWarnings("unused")
 public final class Fcensor {
     static final String TAG = "NyandexFcensor";
-    private static final String LIST_URL =
-            "https://raw.githubusercontent.com/fcensor-data/FkCensorData/refs/heads/main/list_v2.json";
+    private static final String LIST_URL = FcensorCore.PRIMARY_LIST_URL;
+    private static final String DLC_LIST_URL = FcensorCore.DLC_LIST_URL;
     private static final String USER_AGENT =
-            "Nyandex/1.0 (Yandex Music F_ckCensor replacements; https://github.com/Ser1-1y/nyandex)";
+            "Nyandex/1.0 (Yandex Music F_ckCensor replacements; https://github.com/yumshanova/nyandex)";
     private static final String CACHE_FILE = "nyandex-fcensor.json";
     private static final long REFRESH_MS = 6L * 60 * 60 * 1000;
     private static final long RETRY_MS = 5L * 60 * 1000;
     private static final int CONNECT_TIMEOUT_MS = 5000;
     private static final int READ_TIMEOUT_MS = 10000;
 
-    /** The replacement audio is always a plain MP3; the app does not need a key for it. */
-    private static final String REPLACEMENT_QUALITY = "hq";
-    private static final String REPLACEMENT_CODEC = "mp3";
-    private static final int REPLACEMENT_BITRATE = 320;
-
     /** The id of the Roskomnadzor block disclaimer, the same one the desktop addon removes. */
     private static final String RKN_DISCLAIMER = "65256e7f0ec8594f3459e3fa";
 
     private static final AtomicBoolean STARTED = new AtomicBoolean();
+    private static final Object REFRESH_SIGNAL = new Object();
 
     /** The Nyandex settings, shared with the settings page; see {@code NyandexSettings}. */
     private static final String PREFERENCES = "nyandex";
     private static final String ENABLED_KEY = "fcensor_enabled";
+    private static final String DLC_ENABLED_KEY = "fcensor_dlc_enabled";
     private static final String BADGE_KEY = "fcensor_badge";
 
     /** The name of the badge the patch adds to the app's track-marking enum. */
@@ -162,7 +159,8 @@ public final class Fcensor {
             return null;
         }
         try {
-            return buildFileInfo(url, REPLACEMENT_QUALITY, REPLACEMENT_CODEC, REPLACEMENT_BITRATE);
+            FcensorCore.AudioFormat format = FcensorCore.audioFormatForUrl(url);
+            return buildFileInfo(url, format.quality, format.codec, format.bitrate);
         } catch (Throwable t) {
             Log.w(TAG, "Cannot build the file-info response for " + trackId, t);
             return null;
@@ -192,6 +190,17 @@ public final class Fcensor {
 
     static boolean enabled() {
         return setting(ENABLED_KEY);
+    }
+
+    static boolean dlcEnabled() {
+        return setting(DLC_ENABLED_KEY);
+    }
+
+    /** Triggers an immediate background refresh (for example, when the DLC toggle changes). */
+    public static void reloadAsync() {
+        synchronized (REFRESH_SIGNAL) {
+            REFRESH_SIGNAL.notifyAll();
+        }
     }
 
     /** Whether a track-marking value is the F_ckCensor badge the patch added. */
@@ -770,7 +779,9 @@ public final class Fcensor {
                 Log.w(TAG, "Replacement list refresh failed", t);
             }
             try {
-                Thread.sleep(ok ? REFRESH_MS : RETRY_MS);
+                synchronized (REFRESH_SIGNAL) {
+                    REFRESH_SIGNAL.wait(ok ? REFRESH_MS : RETRY_MS);
+                }
             } catch (InterruptedException e) {
                 return;
             }
@@ -779,11 +790,38 @@ public final class Fcensor {
 
     /** Only the refresh thread calls this, one attempt at a time. */
     private static boolean refresh() {
-        String body = httpGet(LIST_URL);
-        if (body == null) {
+        final boolean useDlc = dlcEnabled();
+        final String[] dlcBodyHolder = new String[1];
+        Thread dlcThread = null;
+        if (useDlc) {
+            dlcThread = new Thread(() -> dlcBodyHolder[0] = httpGet(DLC_LIST_URL), "nyandex-fcensor-dlc");
+            dlcThread.setDaemon(true);
+            dlcThread.start();
+        }
+
+        String baseBody = httpGet(LIST_URL);
+        if (dlcThread != null) {
+            try {
+                dlcThread.join(CONNECT_TIMEOUT_MS + READ_TIMEOUT_MS + 2000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        String dlcBody = dlcBodyHolder[0];
+
+        if (baseBody == null && (loadedOnce || dlcBody == null)) {
             return false;
         }
-        FcensorList.Parsed parsed = FcensorList.parse(body);
+
+        List<String> bodies = new ArrayList<>(2);
+        if (baseBody != null) {
+            bodies.add(baseBody);
+        }
+        if (useDlc && dlcBody != null) {
+            bodies.add(dlcBody);
+        }
+
+        FcensorList.Parsed parsed = FcensorList.parseAll(bodies);
         if (parsed == null) {
             return false;
         }
@@ -799,10 +837,12 @@ public final class Fcensor {
         artists = parsed.artists;
         lyrics = parsed.lyrics;
         loadedOnce = true;
-        writeCache(parsed);
+        if (baseBody != null && (!useDlc || dlcBody != null)) {
+            writeCache(parsed);
+        }
         Log.i(TAG, "Loaded " + parsed.replacements.size() + " tracks, "
-                + parsed.titles.size() + " titles");
-        return true;
+                + parsed.titles.size() + " titles" + (useDlc && dlcBody != null ? " (with DLC)" : ""));
+        return baseBody != null && (!useDlc || dlcBody != null);
     }
 
     static String httpGet(String address) {

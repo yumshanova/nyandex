@@ -56,6 +56,7 @@ public final class NyandexSettings {
     static final String APPLE_COVERS_CLASS = "app.nyandex.extension.yandexmusic.covers.AppleMusicCovers";
     static final String GAPLESS_CLASS = "app.nyandex.extension.yandexmusic.gapless.GaplessPlayback";
     static final String FCENSOR_ENABLED_KEY = "fcensor_enabled";
+    static final String FCENSOR_DLC_KEY = "fcensor_dlc_enabled";
     static final String FCENSOR_BADGE_KEY = "fcensor_badge";
     static final String APPLE_COVERS_KEY = "apple_music_covers";
     static final String GAPLESS_ENABLED_KEY = "gapless_playback";
@@ -181,6 +182,13 @@ public final class NyandexSettings {
     /** Whether the F_ckCensor patch is applied (its extension class is in the app). */
     static boolean fcensorAvailable() {
         return classPresent(FCENSOR_CLASS);
+    }
+
+    static void reloadFcensor() {
+        try {
+            Class.forName(FCENSOR_CLASS).getMethod("reloadAsync").invoke(null);
+        } catch (Throwable ignored) {
+        }
     }
 
     static boolean appleCoversAvailable() {

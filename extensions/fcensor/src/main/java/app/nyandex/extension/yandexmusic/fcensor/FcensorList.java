@@ -74,13 +74,22 @@ final class FcensorList {
     }
 
     static Parsed parse(String text) {
-        try {
-            JSONObject root = new JSONObject(text);
-            JSONArray sources = root.optJSONArray("sources");
-            if (sources == null) {
-                return null;
-            }
+        if (text == null) {
+            return null;
+        }
+        return parseAll(Collections.singletonList(text));
+    }
 
+    /**
+     * Parses and merges one or more {@code list_v2.json} documents (for example, the primary
+     * list followed by a DLC list). Earlier documents keep metadata precedence while later
+     * documents take storage precedence for audio URLs.
+     */
+    static Parsed parseAll(List<String> texts) {
+        if (texts == null || texts.isEmpty()) {
+            return null;
+        }
+        try {
             Map<String, String> titles = new LinkedHashMap<>();
             Map<String, JSONObject> trackMeta = new LinkedHashMap<>();
             Map<String, String> lyrics = new LinkedHashMap<>();
@@ -95,82 +104,99 @@ final class FcensorList {
             Set<String> seenTracks = new HashSet<>();
             // The addon prepends every source's storages, so the last source is checked first.
             List<JSONObject> storages = new ArrayList<>();
+            boolean parsedAnySources = false;
 
-            for (int i = 0; i < sources.length(); i++) {
-                JSONObject source = sources.optJSONObject(i);
-                if (source == null || !sourceSupported(source)) {
+            for (String text : texts) {
+                if (text == null || text.isEmpty()) {
                     continue;
                 }
-
-                JSONObject tracks = source.optJSONObject("tracks");
-                if (tracks != null) {
-                    for (Iterator<String> it = tracks.keys(); it.hasNext(); ) {
-                        String trackId = it.next();
-                        JSONObject meta = tracks.optJSONObject(trackId);
-                        if (meta == null || !seenTracks.add(trackId)) {
-                            continue;
-                        }
-                        String title = optString(meta, "title");
-                        if (title != null && !title.isEmpty()) {
-                            titles.put(trackId, title);
-                        }
-                        trackMeta.put(trackId, meta);
-                        JSONObject fc = meta.optJSONObject("__fckCensor");
-                        String lyricsUrl = httpsify(fc != null ? optString(fc, "lyrics") : null);
-                        if (lyricsUrl != null) {
-                            lyrics.put(trackId, lyricsUrl);
-                        }
-                    }
-                }
-
-                JSONObject albums = source.optJSONObject("albums");
-                if (albums != null) {
-                    for (Iterator<String> it = albums.keys(); it.hasNext(); ) {
-                        String albumId = it.next();
-                        JSONObject album = albums.optJSONObject(albumId);
-                        if (album == null || albumMeta.containsKey(albumId)) {
-                            continue;
-                        }
-                        albumMeta.put(albumId, album);
-                        collectAlbumTracks(albumId, album, trackAlbums);
-                    }
-                }
-
-                JSONObject explicit = source.optJSONObject("artistsInsertions");
-                if (explicit != null) {
-                    for (Iterator<String> it = explicit.keys(); it.hasNext(); ) {
-                        String artistId = it.next();
-                        JSONObject entry = explicit.optJSONObject(artistId);
-                        if (entry != null && !insertions.containsKey(artistId)) {
-                            insertions.put(artistId, entry);
-                        }
-                    }
-                }
-                JSONObject artists = source.optJSONObject("artists");
-                if (artists != null) {
-                    for (Iterator<String> it = artists.keys(); it.hasNext(); ) {
-                        String artistId = it.next();
-                        JSONObject artist = artists.optJSONObject(artistId);
-                        JSONObject fc = artist != null ? artist.optJSONObject("__fckCensor") : null;
-                        JSONArray order = fc != null ? fc.optJSONArray("popular") : null;
-                        if (order != null && !popular.containsKey(artistId)) {
-                            popular.put(artistId, order);
-                        }
-                    }
-                }
-
-                JSONArray sourceStorages = source.optJSONArray("tracksStorages");
-                if (sourceStorages == null) {
+                JSONObject root = new JSONObject(text);
+                JSONArray sources = root.optJSONArray("sources");
+                if (sources == null) {
                     continue;
                 }
-                List<JSONObject> current = new ArrayList<>();
-                for (int j = 0; j < sourceStorages.length(); j++) {
-                    JSONObject storage = sourceStorages.optJSONObject(j);
-                    if (storage != null) {
-                        current.add(storage);
+                parsedAnySources = true;
+
+                for (int i = 0; i < sources.length(); i++) {
+                    JSONObject source = sources.optJSONObject(i);
+                    if (source == null || !sourceSupported(source)) {
+                        continue;
                     }
+
+                    JSONObject tracks = source.optJSONObject("tracks");
+                    if (tracks != null) {
+                        for (Iterator<String> it = tracks.keys(); it.hasNext(); ) {
+                            String trackId = it.next();
+                            JSONObject meta = tracks.optJSONObject(trackId);
+                            if (meta == null || !seenTracks.add(trackId)) {
+                                continue;
+                            }
+                            String title = optString(meta, "title");
+                            if (title != null && !title.isEmpty()) {
+                                titles.put(trackId, title);
+                            }
+                            trackMeta.put(trackId, meta);
+                            JSONObject fc = meta.optJSONObject("__fckCensor");
+                            String lyricsUrl = httpsify(fc != null ? optString(fc, "lyrics") : null);
+                            if (lyricsUrl != null) {
+                                lyrics.put(trackId, lyricsUrl);
+                            }
+                        }
+                    }
+
+                    JSONObject albums = source.optJSONObject("albums");
+                    if (albums != null) {
+                        for (Iterator<String> it = albums.keys(); it.hasNext(); ) {
+                            String albumId = it.next();
+                            JSONObject album = albums.optJSONObject(albumId);
+                            if (album == null || albumMeta.containsKey(albumId)) {
+                                continue;
+                            }
+                            albumMeta.put(albumId, album);
+                            collectAlbumTracks(albumId, album, trackAlbums);
+                        }
+                    }
+
+                    JSONObject explicit = source.optJSONObject("artistsInsertions");
+                    if (explicit != null) {
+                        for (Iterator<String> it = explicit.keys(); it.hasNext(); ) {
+                            String artistId = it.next();
+                            JSONObject entry = explicit.optJSONObject(artistId);
+                            if (entry != null) {
+                                mergeInsertions(insertions, artistId, entry);
+                            }
+                        }
+                    }
+                    JSONObject artists = source.optJSONObject("artists");
+                    if (artists != null) {
+                        for (Iterator<String> it = artists.keys(); it.hasNext(); ) {
+                            String artistId = it.next();
+                            JSONObject artist = artists.optJSONObject(artistId);
+                            JSONObject fc = artist != null ? artist.optJSONObject("__fckCensor") : null;
+                            JSONArray order = fc != null ? fc.optJSONArray("popular") : null;
+                            if (order != null) {
+                                mergePopular(popular, artistId, order);
+                            }
+                        }
+                    }
+
+                    JSONArray sourceStorages = source.optJSONArray("tracksStorages");
+                    if (sourceStorages == null) {
+                        continue;
+                    }
+                    List<JSONObject> current = new ArrayList<>();
+                    for (int j = 0; j < sourceStorages.length(); j++) {
+                        JSONObject storage = sourceStorages.optJSONObject(j);
+                        if (storage != null) {
+                            current.add(storage);
+                        }
+                    }
+                    storages.addAll(0, current);
                 }
-                storages.addAll(0, current);
+            }
+
+            if (!parsedAnySources) {
+                return null;
             }
 
             Map<String, String> replacements = new LinkedHashMap<>();
@@ -213,6 +239,43 @@ final class FcensorList {
         } catch (Throwable t) {
             Log.w(Fcensor.TAG, "Cannot parse the replacement list", t);
             return null;
+        }
+    }
+
+    private static void mergeInsertions(Map<String, JSONObject> insertions, String artistId, JSONObject entry)
+            throws Exception {
+        JSONObject existing = insertions.get(artistId);
+        if (existing == null) {
+            insertions.put(artistId, new JSONObject(entry.toString()));
+            return;
+        }
+        appendArray(existing, "tracks", entry.optJSONArray("tracks"));
+        appendArray(existing, "albums", entry.optJSONArray("albums"));
+    }
+
+    private static void appendArray(JSONObject target, String key, JSONArray extra) throws Exception {
+        if (extra == null || extra.length() == 0) {
+            return;
+        }
+        JSONArray current = target.optJSONArray(key);
+        if (current == null) {
+            current = new JSONArray();
+            target.put(key, current);
+        }
+        for (int i = 0; i < extra.length(); i++) {
+            current.put(extra.get(i));
+        }
+    }
+
+    private static void mergePopular(Map<String, JSONArray> popular, String artistId, JSONArray order)
+            throws Exception {
+        JSONArray existing = popular.get(artistId);
+        if (existing == null) {
+            popular.put(artistId, new JSONArray(order.toString()));
+            return;
+        }
+        for (int i = 0; i < order.length(); i++) {
+            existing.put(order.get(i));
         }
     }
 

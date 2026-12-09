@@ -432,14 +432,26 @@ public class NyandexSettingsActivity extends Activity {
                 "Звук без цензуры, названия и удалённые треки из списка F_ckCensor. "
                         + "Изменения применяются к трекам, которые приложение загрузит после переключения."));
         final View[] badgeRow = new View[1];
+        final View[] dlcRow = new View[1];
+        boolean fcensorOn = NyandexSettings.preference(NyandexSettings.FCENSOR_ENABLED_KEY, true);
         addSwitchRow(
                 NyandexSettings.text("Replace tracks", "Подменять треки"),
                 NyandexSettings.text("Audio, titles, blocked and removed tracks",
                         "Звук, названия, заблокированные и удалённые треки"),
-                NyandexSettings.preference(NyandexSettings.FCENSOR_ENABLED_KEY, true),
+                fcensorOn,
                 checked -> {
                     NyandexSettings.setPreference(NyandexSettings.FCENSOR_ENABLED_KEY, checked);
                     setRowEnabled(badgeRow[0], checked);
+                    setRowEnabled(dlcRow[0], checked);
+                });
+        dlcRow[0] = addSwitchRow(
+                NyandexSettings.text("Extra releases DLC", "Доп. релизы (DLC)"),
+                NyandexSettings.text("Load additional albums and FLAC tracks from yumshanova/FckCensorData",
+                        "Подгружать доп. альбомы и FLAC-треки из yumshanova/FckCensorData"),
+                NyandexSettings.preference(NyandexSettings.FCENSOR_DLC_KEY, true),
+                checked -> {
+                    NyandexSettings.setPreference(NyandexSettings.FCENSOR_DLC_KEY, checked);
+                    NyandexSettings.reloadFcensor();
                 });
         badgeRow[0] = addSwitchRow(
                 NyandexSettings.text("Mark replaced tracks", "Отмечать подменённые треки"),
@@ -447,7 +459,8 @@ public class NyandexSettingsActivity extends Activity {
                         "Восьмиугольник вместо значка маркировки трека"),
                 NyandexSettings.preference(NyandexSettings.FCENSOR_BADGE_KEY, true),
                 checked -> NyandexSettings.setPreference(NyandexSettings.FCENSOR_BADGE_KEY, checked));
-        setRowEnabled(badgeRow[0], NyandexSettings.preference(NyandexSettings.FCENSOR_ENABLED_KEY, true));
+        setRowEnabled(dlcRow[0], fcensorOn);
+        setRowEnabled(badgeRow[0], fcensorOn);
     }
 
     private void addNavidromeSection() {
