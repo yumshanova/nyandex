@@ -1,3 +1,9 @@
+## [1.4.0](https://github.com/yumshanova/nyandex/compare/v1.3.2...v1.4.0) (2026-12-09)
+
+### ✨ New Features
+
+* add yumshanova/FckCensorData as DLC source ([b9b9b08](https://github.com/yumshanova/nyandex/commit/b9b9b08c1a0f096454c2037ef13b0c2e5f7daf25))
+
 ## [1.3.2](https://github.com/yumshanova/nyandex/compare/v1.3.1...v1.3.2) (2026-12-05)
 
 ### 🐛 Bug Fixes
